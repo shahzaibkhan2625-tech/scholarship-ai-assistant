@@ -1,4 +1,4 @@
-# Scholarship AI Assistant — Master Blueprint v1.9
+# Scholarship AI Assistant — Master Blueprint v1.10
 
 **Status:** Implementation-ready · **Audience:** Claude Code sessions + human developers · **Build method:** Spec-Driven, phase- and session-independent
 
@@ -17,6 +17,8 @@
 **v1.8 change theme (2026-10-27):** records the outcome of a **full-project audit** (`docs/full-project-audit.md`, merged 2026-10-26) that compared every section of this blueprint and the PRD with the code, and the owner decisions taken on it. The audit found that the **five agents were built as plain functions without the OpenAI Agents SDK**, that **MCP** and **LangGraph checkpoints / human-in-the-loop pauses** were never built, and that several **§19 security controls** are missing. v1.8 adds two feature folders — **010 security hardening (runs first)** and **011 agent layer (all five agents on the OpenAI Agents SDK, after 005)** — amends the build order (**ADR-0015**), adds three process rules (entry-point rule, deviation stop rule, pre-flight; §23), and records how session handoff actually works (§42). **No agent is added or removed (still 5); no requirement is removed; nothing is deleted.** See §47.
 
 **v1.9 change theme (2026-11-21):** records the delivery of **feature 010 (security hardening)** — merged to `main` on 2026-11-02, deployed to the cloud VM on 2026-11-20, all eight post-deploy checks passed on 2026-11-21 — and the five decisions taken while specifying and deploying it (010 spec D-1…D-5, **ADR-0016**): the user-URL address check now covers **every redirect hop**, which **supersedes** the redirect residual risk accepted in ADR-0010/0011; the operator-only set is **six capabilities**, the owner is the **only operator**, and operator status is set **only by a server command**; **granting operator status is audited**; **Gmail (App Password)** is the mail provider; and on Neon the app-role password is set with **`ALTER ROLE … WITH PASSWORD` sent over stdin**, because Neon rejects the pre-hashed password that psql's `\password` sends. It also records the hosting that was already in use but never written down. **No agent is added or removed (still 5); no requirement is removed; nothing is deleted.** See §48.
+
+**v1.10 change theme (2026-11-30):** records the delivery of **feature 003 (LLM quota governance and cheap monitoring)** — merged to `main` on 2026-11-28 (`50ff75e`; CI #154, 1994 tests passed), deployed to the cloud VM on 2026-11-29, 11 of 13 post-deploy checks passed (checks 7 and 13 MANUAL, confirmed by hand), and two dated deviations recorded while specifying it (**ADR-0014** amendments D-1, D-2): the `source_rules set` operator command is now an audited action, and the temporary-unavailable answer (HTTP 503 + retry time) covers any provider failure on a user-facing route, not only an exhausted allowance. Every LLM call in production now passes through one governed budget; an unchanged monitored page costs no LLM request. Owner follow-ups remain open: enabling the deterministic extraction rules and the monitoring-interval decision. **No agent is added or removed (still 5); no requirement is removed; nothing is deleted.** See §49.
 
 **v1.6 change theme:** integrates 5 production-grade concepts **without adding any new agent**. *Consolidations:* names the **Agent Loop & Human Gates** pattern (§7.0) and the **Harness** model+constraints+verification frame (§9.1). *New:* **Evals & the Checker** — scored grading with a CI score-regression gate, established early (§25.1, §22 Phase 0/1). *Timing:* a **minimal deployable cloud runtime** lands at end of Phase 2, not Phase 5 (§22, §21). *Excluded:* the **FDE (Forward Deployed Engineer)** positioning material is **positioning, not architecture** — it lives in a separate README/positioning doc, not this blueprint. See §45 (v1.6 changelog).
 
@@ -552,6 +554,16 @@ audit_log(id, user_id, action, entity, at)
 --   user_id has no foreign key (the record outlives an account); for operator.grant it is the user who RECEIVED the status.
 --   Written only on success, in the same transaction as the action; the app role has INSERT and SELECT only (append-only by privilege).
 -- users gains is_operator (boolean, default false) and a unique index on lower(email) (case-insensitive sign-up and sign-in).
+-- Amended 2026-11-29 (v1.10, feature 003, ADR-0014): LLM quota governance and cheap monitoring built. Migration b4e7a91c3d52, additive,
+--   no GRANT needed (010's role script, re-run after the migration, already covers new tables via ALTER DEFAULT PRIVILEGES).
+llm_budget_ledger(budget_day, request_type, priority_class, event, count, updated_at)   -- PK (budget_day, request_type, priority_class, event); one row per counted event per day
+llm_budget_state(request_type PK, paused_until, pause_reason, pause_set_at, observed_limit)   -- a provider-reported pause, kept separate from the ledger
+source_check_state(source_id PK FK source_registry, fingerprint, fingerprint_at, etag, last_modified, validators_trusted,
+                    last_extraction_outcome, last_full_extraction_at, backoff_level, next_attempt_at,
+                    checks_window, changed_window, rules_review_needed, rules_review_reason, updated_at)   -- §33 fingerprint + cadence state, one row per monitored source
+classify_pending(scholarship_id PK FK scholarships, queued_at, attempts, last_reason, last_attempt_at)   -- FR-BUDGET-13 deferred-classification queue, drained under the backfill class
+-- source_fetch_log gains `outcome` (distinguishes a provider failure from a site fetch failure); monitoring_runs gains
+--   `sources_skipped` and `sources_deferred` (run-summary counters, §34).
 ```
 
 Full DDL + Alembic migrations are Phase-0/1 artifacts.
@@ -688,7 +700,7 @@ MVP: email/password, hashed (bcrypt/argon2), JWT access tokens, Signup/Login/Log
 
 *Deployment timing (v1.6, updated):* Docker packages the **backend** app (local parity from Phase 0). The **managed-DB/vector** part of the "leave the laptop early" goal was pulled forward: **PostgreSQL (Neon)** and **Qdrant Cloud** are both managed cloud services from **Phase 0**, not local containers — this partially resolves the earlier ⚠️ NOT YET DEFINED provider choice for DB/vector. A **minimal cloud runtime for the backend app itself** (containerized app + public endpoint + managed object storage) still lands at **end of Phase 2** (§22); **full production hardening = Phase 5**, **SaaS-scale managed infra = Phase 6**. Backend-hosting provider + object storage: ⚠️ NOT YET DEFINED — needs decision.
 
-*LLM provider & quota (Amended 2026-10-25, v1.7):* generation runs on **Google Gemini (`gemini-2.5-flash`) on the free tier**, with an **observed limit of about 20 requests/day per project** (quota is per project, not per API key). The project stays on the free tier until feature 006, where the paid-tier decision is taken (**ADR-0012**). All LLM calls pass through **one central budget** (ADR-0014, feature 003). *Drift to reconcile:* the implementation also calls Gemini for embeddings (live smoke test `test_gemini_embedding_reachable`), which departs from A2 and the Hugging Face row above; the decision is recorded under §46 ⚠️.
+*LLM provider & quota (Amended 2026-10-25, v1.7):* generation runs on **Google Gemini (`gemini-2.5-flash`) on the free tier**, with an **observed limit of about 20 requests/day per project** (quota is per project, not per API key). The project stays on the free tier until feature 006, where the paid-tier decision is taken (**ADR-0012**). All LLM calls pass through **one central budget** (ADR-0014, feature 003) — *delivered and deployed 2026-11-29 (v1.10)*: a configurable daily allowance per request type, an 8-of-20 default reserve for user-facing work, and four priority classes (user-facing, one-off backfill, scheduled monitoring, candidate validation). *Drift to reconcile:* the implementation also calls Gemini for embeddings (live smoke test `test_gemini_embedding_reachable`), which departs from A2 and the Hugging Face row above; the decision is recorded under §46 ⚠️.
 
 *Agent framework (Amended 2026-10-27, v1.8, ADR-0015):* the OpenAI Agents SDK row above was **not implemented in Phases 1–5** — `backend/pyproject.toml` has no `openai-agents` dependency (first flagged in `specs/002-source-monitoring-hardening/research.md`, but no decision was recorded then). The row stands: **feature 011** builds all five agents on the OpenAI Agents SDK, using Gemini through its OpenAI-compatible endpoint, while LangGraph stays the workflow engine and LangChain the tools/RAG glue. The LangChain dependency is declared but not yet imported anywhere; 011 decides where it is genuinely used. The embeddings-provider question (§46 ⚠️ 2) is decided in the **004** spec.
 
@@ -769,7 +781,7 @@ After the full-project audit two feature folders are added and the order is amen
 | Order | Feature | Scope added or confirmed by the audit (short) | Why here | Status (2026-10-27) |
 |---|---|---|---|---|
 | 1 | **010 security-hardening** *(new)* | Operator role (one operator, the owner; granted only by a server command) restricting source approve/reject, manual monitoring runs, source fetch-log reads, candidate-validation reads and the per-run source outcomes (monitoring run detail); address check on every hop of every fetch of a user-supplied or candidate URL (URL match, source approval, candidate validation); public host name required at source approval; least-privilege database role for the app; password rules and token-secret strength; upload size/type limits; `audit_log`; rollback after database errors; SMTP configured on the server; deploy current `main` to the VM | The server is public and these risks exist today | not started |
-| 2 | **003 quota-governance** | As in v1.7, plus audit findings: the discovery cache is defeated by ingestion's own log rows; LLM failures in discovery leave no trace; every LLM route answers 503, not 500, when the quota is spent. Its spec, plan and tasks predate the audit and are updated before implementation | Every later feature adds LLM load | spec, plan, tasks, ADR-0014 done (pre-audit); not implemented |
+| 2 | **003 quota-governance** | As in v1.7, plus audit findings: the discovery cache is defeated by ingestion's own log rows; LLM failures in discovery leave no trace; every LLM route answers 503, not 500, when the quota is spent. Its spec, plan and tasks predate the audit and are updated before implementation | Every later feature adds LLM load | **delivered** — merged `main` 2026-11-28 (`50ff75e`), deployed 2026-11-29, 11/13 post-deploy checks PASS + 2 MANUAL (v1.10) |
 | 3 | **004 trustworthy-scholarship-records** | As in v1.7 (operator restriction moved to 010), plus: funding value dropped by the normalizer; closed/expired never set; URL extraction labels its own output "verified"; duplicates; discovered records not indexed for Q&A; Qdrant chunks pile up; evidence snippet; dormant conflict policy; alert gaps; ingestion backoff; `www.` candidate duplicates; T140; embeddings decision | Matching, Q&A, alerts and agents are only as good as the record | not started |
 | 4 | **006 source-coverage-at-scale** | As in v1.7, plus: robots/source rules actually enforced; coverage counts only sources actually fetched; universities/providers coverage; all query dimensions; search channel within (or by amending) ADR-0005; **paid-tier decision** | Owner's coverage goal (ADR-0012) | not started |
 | 5 | **005 match-any-profile** | As in v1.7, plus: "Possibly" verdict reachable; exclusions change the verdict; "Inferred" outcome; soft-evidence check; required documents and remaining actions filled; latest match only; missing test scores give unknown, not fail; profile fields (PRD FR-PROFILE-2); semantic search; free-text GPA values | Correct verdicts before agents use them | not started |
@@ -780,6 +792,8 @@ After the full-project audit two feature folders are added and the order is amen
 **Status update 2026-11-21 (v1.9):** **010 is done** — merged to `main` on 2026-11-02 (`33eeabd`), deployed on 2026-11-20, eight of eight post-deploy checks passed (record: `docs/operations-hardening.md` §13). Two defects found in production were fixed on the follow-up branch `fix/010-post-deploy`: Neon rejects psql's `\password` (010 spec D-5), and a Gmail App Password copied from Google's page can contain non-breaking spaces. **Next in the order: 003.**
 
 A small **housekeeping** change (no spec, no new capability) runs before 010: correct the task checkboxes the audit found wrong, add `GEMINI_API_KEY` to `.env.example`, fix the Deep CI workflow settings, and run database tests on a disposable local Postgres instead of the shared database.
+
+**Status update 2026-11-30 (v1.10):** **003 is done** — merged to `main` on 2026-11-28 (`50ff75e`; CI #154, 1994 tests passed, 1 skipped), deployed on 2026-11-29, 11 of 13 post-deploy checks passed (checks 7 and 13 MANUAL: the e-mail check last passed under 010 on 2026-11-21, the start-up configuration log line was confirmed by hand on 2026-11-29); deployment record and an owner password-reset procedure added to the runbook on 2026-11-30 (`a5f9418`). Two owner follow-ups are still open and non-blocking: enabling the deterministic extraction rules shipped disabled (tasks T319-T321), and the `MONITORING_INTERVAL_MINUTES` 360→60 decision, due about one week after deploy (~2026-12-06, task T326). **Next in the order: 004.**
 
 ---
 
@@ -917,6 +931,7 @@ No new agent; evals are a verification/CI concern (harness §9.1), implemented a
 - **A23 (v1.9, ADR-0016):** every fetch of a user-supplied or third-party URL checks **each redirect hop** and connects only to a checked public address. This supersedes the redirect residual risk accepted in ADR-0010 / ADR-0011.
 - **A24 (v1.9, ADR-0016):** the app uses a **least-privilege database role** (`scholarship_app`, pooled URL); migrations use the **owner** role over the direct URL and are never run by the app. On Neon the role's password is set with `ALTER ROLE … WITH PASSWORD` sent over stdin (Neon rejects pre-hashed passwords; 010 spec D-5).
 - **A25 (v1.9, ADR-0016):** e-mail alerts go through the **owner's Gmail account with an App Password** over STARTTLS with certificate verification. A move to a transactional mail service is a later decision, not needed for one owner.
+- **A26 (v1.10, ADR-0014, as built):** every LLM call passes through **one central budget** (`app.core.llm_gate`) with four priority classes and a configurable reserve for user-facing work (8 of 20 by default); background work is **deferred and counted, never failed**. A content **fingerprint** (noise-insensitive to markup) skips the LLM call when a monitored page has not changed, with a forced full re-check at least every 7 days. Per-source **cadence** derives from the source's declared update frequency, with operator overrides. A provider failure (quota, outage, unparseable response) is recorded on a distinct `outcome`, never marks a source as failing, and every LLM-backed route answers it with HTTP 503 and a retry time, never 500 — this widens A16/ADR-0014's original "allowance spent" case to any provider failure (003 spec D-2). A refused `classify` call enqueues the record in a small **pending-classification queue**, drained later under the backfill class, filling only dimensions still unknown. Source-specific **deterministic extraction rules** are built and tested but ship **disabled** (owner approval pending). Model names come from configuration, defaulting to today's names, so no model changed by this feature (ADR-0012 keeps that decision at feature 006). The operator reads all of this read-only at `GET /monitoring/budget` (built on 010's `require_operator`).
 
 ---
 
@@ -1045,7 +1060,7 @@ DISCOVER → EXTRACT → NORMALIZE → CLASSIFY → DEDUPLICATE → VERIFY(offic
 | Page structure changed / extraction fails | log, keep prior record, flag for re-check; never overwrite good data with empty |
 | Verification fails | store as `unverified`, do not publish as fact |
 | Scholarship can't be confirmed | present as *could-not-confirm*, not absent |
-| LLM provider failure during extraction/validation (quota exhausted, outage, unparseable response) — *v1.7, ADR-0014* | record a **provider outcome** in `source_fetch_log` (not a site failure); do **not** count it toward the source's failure streak or health; keep existing records unchanged; back off until the provider's retry time; never shown as "no scholarship found" |
+| LLM provider failure during extraction/validation (quota exhausted, outage, unparseable response) — *v1.7, ADR-0014; delivered v1.10* | record a **provider outcome** in `source_fetch_log` (not a site failure); do **not** count it toward the source's failure streak or health; keep existing records unchanged; back off until the provider's retry time; never shown as "no scholarship found" |
 
 Every outcome lands in `source_fetch_log`, feeding coverage (§30.4) and source health (Phase 5).
 
@@ -1079,6 +1094,8 @@ Source Registry ─► Scheduled Monitoring ─► New/Changed content ─► in
 Detects: newly published scholarships · changed requirements/deadlines · closing/reopening · funding changes · source failures · stale records. MVP ships the registry + fetch-log that make this a later drop-in — **no MVP monitoring load.**
 
 *Amended 2026-10-25 (v1.7, ADR-0014, feature 003):* monitoring must be **cost-governed**. A page whose content has not changed since the last successful extraction costs **no LLM call** (fingerprint skip, plus a forced full re-check at least every 7 days and within the freshness window); each source is checked on a **cadence derived from its `update_frequency`** instead of a global timer; every LLM call passes the central budget (A16). Built Phase 5 monitoring called the LLM on every run, about 48 requests/day for 2 sources against the ~20/day free quota; until 003 ships, the monitoring interval is **360 minutes** (stopgap, 2026-10-25).
+
+*Amended 2026-11-29 (v1.10, feature 003 delivered):* the fingerprint skip, per-source cadence and central budget above are **live in production**. The 360-minute interval is still in effect as of deploy — lowering it to 60 minutes, now that the budget gate governs cost, is a decision the owner takes about a week after deploy (A26, task T326), not an automatic change.
 
 ---
 
@@ -1137,7 +1154,7 @@ Every major capability, explicitly labeled. **MVP** = built first for personal u
 | Coverage analytics dashboards + source-health | **Production (Phase 5)** |
 | Semi-automated candidate-source validation | **Production (Phase 5)** |
 | Large-scale source/country expansion | **Future/Advanced (Phase 6)** → *amended v1.7: pulled forward to feature 006 (ADR-0012)* |
-| LLM quota governance + cost-aware monitoring *(v1.7)* | **Production (feature 003, before further features)** |
+| LLM quota governance + cost-aware monitoring *(v1.7)* | **Production (feature 003)** — *delivered and deployed 2026-11-29 (v1.10)* |
 | Official-page verification + `listed` status *(v1.7)* | **Production (feature 004)** |
 | Security hardening against §19 (roles, URL address check, least-privilege DB, credential and upload rules, audit log) *(v1.8)* | **Production (feature 010, first)** — *delivered and deployed 2026-11-20 (v1.9)* |
 | Agent layer on the OpenAI Agents SDK (five agents, chat route, MCP, checkpoints/HITL) *(v1.8)* | **Re-implementation of the MVP / Post-MVP agent capabilities (feature 011)** |
@@ -1597,7 +1614,46 @@ Feature **010 security hardening** (`specs/010-security-hardening/`) was specifi
 
 ---
 
-*End of Master Blueprint v1.9 — 5 agents; feature 010 delivered and deployed (security controls of §19 live; redirect risk closed; single operator; least-privilege DB role; Gmail alerts); next: 003.*
+## 49. v1.10 Revision Notes — feature 003 delivered *(2026-11-30)*
+
+Feature **003 LLM quota governance and cheap monitoring** (`specs/003-quota-governance/`) was specified, planned and built with the spec-kit flow, merged to `main` on 2026-11-28 (`50ff75e`; CI #154, 1994 tests passed, 1 skipped), deployed to the VM on 2026-11-29 and verified by a 13-check post-deploy script (11 PASS, 2 MANUAL — the e-mail check last confirmed under 010 on 2026-11-21, the start-up configuration log line confirmed by hand on 2026-11-29). The deployment record and an owner password-reset procedure were added to the runbook on 2026-11-30 (`a5f9418`). The decisions behind it are in **ADR-0014** (original decision record), amended by two dated notes recorded in the 003 spec (D-1, D-2), which the entry-point and deviation-stop rules (§23, A21) require to be written here and in the PRD.
+
+| # | Change | Modified/New | Section | Feature | Why (one line) | Source |
+|---|---|---|---|---|---|---|
+| 1 | v1.10 change theme | Modified | header | — | Records the delivery | 003 |
+| 2 | Four new tables (`llm_budget_ledger`, `llm_budget_state`, `source_check_state`, `classify_pending`); `source_fetch_log.outcome`; `monitoring_runs.sources_skipped`/`sources_deferred` | Modified | §14 | 003 | Schema now matches the code | 003 data-model, migration `b4e7a91c3d52` |
+| 3 | LLM provider & quota paragraph notes delivery | Modified | §21 | 003 | The budget is now running, not only designed | 003 |
+| 4 | 003 row: delivered | Modified | §22 | 003 | Roadmap state | deploy record |
+| 5 | Provider-failure row: delivered | Modified | §33 | 003 | Mechanism is live | 003 |
+| 6 | Cost-governed monitoring: delivered; interval decision still owner-pending | Modified | §35 | 003 | Fingerprint/cadence/budget are live; the interval itself is a separate decision | 003 tasks T326 |
+| 7 | Capability label: delivered | Modified | §36 | 003 | Label must match reality | 003 |
+| 8 | Assumption A26 — the budget gate, fingerprint skip, cadence, provider-error handling, classify deferral queue and model config, as built | **New** | §27 | 003 | Records the mechanism actually running in production | 003 spec, ADR-0014 |
+
+**003 deviations recorded here (manager decisions taken during specification, per the entry-point and deviation-stop rules):**
+- **D-1** — the operator command that sets extraction rules or a source's check interval (`source_rules set`) is an **audited** action (`source.rules.set`), naming the operator by a required `--operator-email` argument and refusing if that email does not belong to an existing operator. Extends PRD NFR-SEC-7's audited-action list by one (closes 003 spec D-1).
+- **D-2** — the temporary-unavailable answer (HTTP 503 + a retry time) now covers **any** provider failure on a user-facing route (quota, outage, unparseable response, provider not configured), not only "allowance spent". ADR-0014's original text is unchanged; this is a dated amendment (closes 003 spec D-2).
+
+**Lessons recorded for later features (process, not architecture):** a worker's local test run is not proof that CI will pass — the manager now reproduces the deploying branch's full suite (a real Postgres, pip-audit, the eval gate) before telling the owner CI is green, because a worker reporting a partial run as the whole one passed undetected once during this feature; account-password loss has no in-product recovery path yet, so a documented, unaudited VM-side reset (`docs/operations-hardening.md`, "Account password reset") is the stopgap until a later feature adds an audited one.
+
+### Consistency audit (v1.10)
+- **Agent count stays 5** — 003 changed no agent, workflow graph or tool interface. ✅
+- **Free-tier stance kept, now enforced** — A14's free-tier assumption is the gate A26 now runs in production; no model changed (FR-BUDGET-12 keeps today's names as defaults). ✅
+- **Groundedness unchanged** — extraction rules must pass the same grounding as LLM results (FR-RULES-2) and ship disabled, not substituted silently; NFR-REL-6 ("accuracy not traded for cost") is unviolated. ✅
+- **ADRs** — ADR-0014 is the record, amended by D-1 and D-2 (dated notes, original text kept); ADR-0010…0013, 0015, 0016 stand. ✅
+- **Behaviour kept** — student-facing matching, Q&A and alerts are unchanged; a provider failure now answers 503 consistently across every LLM route instead of a mix, which widens FR-ERR-6's existing intent rather than changing it. ✅
+- **Nothing deleted** — every v1.9 sentence is kept; §22's 003 row and §33/§35/§36 notes are appended to, not replaced. ✅
+
+### ⚠️ NOT YET DEFINED — needs decision (introduced/confirmed by v1.10)
+1. Items 1–4 of §47 are unchanged and still open; item 4 (external MCP server for Claude/ChatGPT) still awaits the owner's yes/no.
+2. Document storage backup, a domain name — unchanged, still open (§48 items 2–3).
+3. **Deterministic extraction rules** (FR-RULES) are built and tested but **shipped disabled** in production; enabling them needs one owner-approved rule set per source first (003 tasks T319-T321).
+4. **Monitoring tick interval** — still the 360-minute stopgap from v1.7 (§22 Phase 5, §35). Lowering it to 60 minutes, now that the budget gate governs cost, is a decision due about one week after the 003 deploy (~2026-12-06, task T326).
+
+**Net effect (v1.10):** every LLM call in production now passes through one governed budget with a user-facing reserve; an unchanged monitored page costs no LLM request; a provider outage or quota exhaustion is recorded distinctly and never looks like "no scholarships found" or a server error; one-off backfill work (like classification) is deferred and drained later instead of silently failing. Build order unchanged: 003 delivered → **004** → 006 → 005 → 011 → 007 → 008/009. Agent count remains **5**.
+
+---
+
+*End of Master Blueprint v1.10 — 5 agents; features 010 and 003 delivered and deployed (security controls of §19 live; LLM quota governed in production); next: 004.*
 
 <!-- The section below is a separate document type (PRD). It defines WHAT/WHY at the product and agent-behavior level. It does not replace or duplicate the architecture defined above. -->
 

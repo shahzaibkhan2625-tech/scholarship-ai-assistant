@@ -2,10 +2,10 @@
 
 | Field | Value |
 |---|---|
-| PRD version | v1.3 (FINAL, amended) |
-| Status | **FINAL / LOCKED** — all 8 Open Decisions approved & incorporated (Stage 1 complete); **amended 2026-10-25 (v1.1)** with 4 post-Phase-5 decisions OD-9…OD-12, see §34; **amended 2026-10-27 (v1.2)** after the full-project audit with 3 decisions OD-13…OD-15, see §35; **amended 2026-11-21 (v1.3)** after feature 010 shipped with decision OD-16 (010 D-1…D-4), see §36 |
-| Last updated | 2026-11-21 (v1.3); 2026-10-27 (v1.2); 2026-10-25 (v1.1); v1.0 locked 2026-09-05 |
-| Source of truth | Master Blueprint v1.9 (architecture; v1.0 was written against v1.5) — this PRD does not redesign it |
+| PRD version | v1.4 (FINAL, amended) |
+| Status | **FINAL / LOCKED** — all 8 Open Decisions approved & incorporated (Stage 1 complete); **amended 2026-10-25 (v1.1)** with 4 post-Phase-5 decisions OD-9…OD-12, see §34; **amended 2026-10-27 (v1.2)** after the full-project audit with 3 decisions OD-13…OD-15, see §35; **amended 2026-11-21 (v1.3)** after feature 010 shipped with decision OD-16 (010 D-1…D-4), see §36; **amended 2026-11-30 (v1.4)** after feature 003 shipped with decision OD-17 (003 D-1…D-2), see §37 |
+| Last updated | 2026-11-30 (v1.4); 2026-11-21 (v1.3); 2026-10-27 (v1.2); 2026-10-25 (v1.1); v1.0 locked 2026-09-05 |
+| Source of truth | Master Blueprint v1.10 (architecture; v1.0 was written against v1.5) — this PRD does not redesign it |
 | Document type | Product requirements (WHAT / WHY). Architecture (HOW) stays in the Blueprint. |
 
 **Truth hierarchy.** Blueprint > PRD for structural/architecture decisions; PRD defines product behavior and scope. Section references like *(BP §n)* point to the Master Blueprint for traceability. Requirement IDs (`FR-*`, `NFR-*`) are for downstream Spec-Driven Development.
@@ -191,7 +191,7 @@ Grouped below in §12–§22. Each capability has **Input → Processing → Out
 - **FR-VERIFY-6** A **failed source retrieval shall not** be interpreted as "no scholarship exists"; failures are logged and retried per policy *(BP §33)*.
 - **FR-VERIFY-7** When sources conflict, a defined **conflict-resolution rule** shall prefer the current official source (then more-recent, then higher-reliability); unresolved conflicts are surfaced, not silently chosen *(BP §32)*.
 - **FR-VERIFY-8 (v1.1, OD-11)** A record shall be labelled **`verified`** only when confirmed on the scholarship's **own official page** with a **deadline and eligibility** present. A record seen only on a listing page shall carry the weaker status **`listed`** and be shown as such; the lifecycle states in FR-VERIFY-5 remain *(BP §32, ADR-0013, feature 004)*.
-- **FR-VERIFY-9 (v1.1, OD-9)** A failure of the **AI/LLM provider** (quota exhausted, outage, unparseable response) shall be recorded distinctly, shall **not** mark the source as failing or change existing records, and shall **not** be shown as "no scholarship found" (extends FR-VERIFY-6) *(BP §33, ADR-0014)*.
+- **FR-VERIFY-9 (v1.1, OD-9)** A failure of the **AI/LLM provider** (quota exhausted, outage, unparseable response) shall be recorded distinctly, shall **not** mark the source as failing or change existing records, and shall **not** be shown as "no scholarship found" (extends FR-VERIFY-6) *(BP §33, ADR-0014)*. *Delivered in 003 (v1.4): every LLM-backed route answers any provider failure with a 503 and a retry time, never a 500 (widened by 003 D-2).*
 - **FR-COV-1** The product shall expose **measurable coverage**: registered/active/checked/failed sources, last-checked, countries/universities/providers covered, new candidates, verified opportunities, and coverage gaps *(BP §30.4)*.
 
 ## 23. Structured Output Requirements  (`FR-OUT`)
@@ -223,15 +223,15 @@ Grouped below in §12–§22. Each capability has **Input → Processing → Out
 - **NFR-SEC-4 (v1.2, OD-13)** When the product fetches a URL supplied by a user or found on a third-party page, it shall not reach private, loopback, link-local, reserved or cloud-metadata addresses, including through redirects: every redirect hop is checked before a request is sent to it *(BP §19 input validation; ADR-0010; amended v1.3, OD-16, ADR-0016)*. Delivered in 010.
 - **NFR-SEC-5 (v1.2, OD-13)** The running application shall use database credentials with only the privileges it needs; schema changes (migrations) use separate owner credentials *(BP §19 least-privilege DB)*. *Delivered in 010 (v1.3).*
 - **NFR-SEC-6 (v1.2, OD-13)** Credentials and uploads shall be validated: a minimum password strength, a minimum strength for the secret that signs sessions, and size/type limits on uploaded files *(BP §19 secure file handling, input validation)*. *Delivered in 010 (v1.3):* passwords 8 characters to 72 bytes with no composition rules (a password outside the range is refused, never cut); e-mail compared case-insensitively; a session secret of at least 32 characters; uploads up to 10 MiB, PDF recognised by content.
-- **NFR-SEC-7 (v1.2, OD-13)** Security-relevant actions (sign-up, source approval/rejection, manually started monitoring runs, submission approvals, granting operator status) shall be recorded in an audit log *(BP §14 `audit_log`, §19 logging; amended v1.3, OD-16)*. Records are written only for actions that succeeded, cannot be changed or deleted by the product, and are readable only by the operator. Delivered in 010.
+- **NFR-SEC-7 (v1.2, OD-13)** Security-relevant actions (sign-up, source approval/rejection, manually started monitoring runs, submission approvals, granting operator status, **setting a source's extraction rules or check interval** *(v1.4, OD-17)*) shall be recorded in an audit log *(BP §14 `audit_log`, §19 logging; amended v1.3, OD-16; amended v1.4, OD-17)*. Records are written only for actions that succeeded, cannot be changed or deleted by the product, and are readable only by the operator. Delivered in 010; the rules-setting action delivered in 003.
 
 ## 27. Reliability / Freshness Requirements  (`NFR-REL`)
 
 - **NFR-REL-1** Freshness is first-class: records carry retrieved_at / last_verified_at / status; stale records are flagged. **Freshness windows are configurable per source characteristics** rather than one universal period (OD-4) *(BP §32)*.
 - **NFR-REL-2** Failure/retry handling for sources, APIs, extraction, and verification; failures surface as coverage gaps *(BP §33)*.
 - **NFR-REL-3 (Future)** Continuous monitoring of approved sources for new/changed scholarships, deadline changes, open/closed status, updated requirements *(BP §35, Phase 5)*. **(OD-8, approved)** Future monitoring shall support **in-app** and **email** notifications, and shall remain **extensible** to additional channels later — without expanding MVP scope to every possible channel now. *Amended 2026-11-21 (v1.3, OD-16):* e-mail notifications are **live**, sent through the owner's Gmail account; an alert always appears in the app even when e-mail sending fails, and the user sees only a short reason, never server text *(BP A25)*.
-- **NFR-REL-4 (v1.1, OD-9)** AI usage shall be **budgeted**: the product shall operate within the available LLM allowance, keep a share reserved for user-facing requests, defer background work instead of failing it, and when the allowance is spent shall tell the user **"temporarily unavailable, try again after <time>"** — never a server error, an empty answer, or a misleading "unknown"/"not eligible" result *(BP §21, §27 A16, ADR-0014, feature 003)*.
-- **NFR-REL-5 (v1.1, OD-9)** Monitoring shall be **cost-aware**: an unchanged page shall not trigger a new AI extraction, each source shall be checked about as often as it actually changes, and a periodic full re-check shall prevent a wrong "unchanged" signal from hiding a change *(BP §35)*.
+- **NFR-REL-4 (v1.1, OD-9)** AI usage shall be **budgeted**: the product shall operate within the available LLM allowance, keep a share reserved for user-facing requests, defer background work instead of failing it, and when the allowance is spent shall tell the user **"temporarily unavailable, try again after <time>"** — never a server error, an empty answer, or a misleading "unknown"/"not eligible" result *(BP §21, §27 A16/A26, ADR-0014, feature 003)*. *Delivered in 003 (v1.4):* a configurable daily allowance per request type (default 20 for generation), an 8-request default reserve for user-facing work, and four priority classes; a refused one-off request (e.g. classification) is queued and drained later rather than dropped (FR-BUDGET-13 equivalent).
+- **NFR-REL-5 (v1.1, OD-9)** Monitoring shall be **cost-aware**: an unchanged page shall not trigger a new AI extraction, each source shall be checked about as often as it actually changes, and a periodic full re-check shall prevent a wrong "unchanged" signal from hiding a change *(BP §35)*. *Delivered in 003 (v1.4):* a content fingerprint skips the LLM call on an unchanged page (forced full re-check at least every 7 days); per-source cadence derives from the source's declared update frequency. The 360-minute monitoring interval (NFR-REL stopgap since v1.7) is unchanged by this delivery; lowering it is a separate, owner-pending decision.
 - **NFR-REL-6 (v1.1)** **Accuracy is not traded for cost**: saving quota shall never mean a lighter/less accurate model, skipped verification, or dropped findings *(BP §27 A14)*.
 
 ## 28. Success Metrics / KPIs
@@ -246,7 +246,7 @@ Derived from Blueprint-defined measurables. **(OD-4, approved)** The product goa
 - **KPI-7 Matching quality/accuracy:** verdict-correctness matrix pass rate; **zero** hard-constraint guardrail violations (build-breaking) *(BP §25, §7.5)*.
 - **KPI-8 Groundedness:** anti-hallucination pass rate; % answers with evidence; % unconfirmable correctly labeled Unknown *(BP §25, §34)*.
 - **KPI-9 System failure/retry rate:** source/API/extraction/verification failure and retry counts *(BP §33)*.
-- **KPI-10 AI quota use (v1.1):** LLM requests per day by priority class against the allowance; requests skipped as unchanged; requests deferred *(BP §35, feature 003)*.
+- **KPI-10 AI quota use (v1.1):** LLM requests per day by priority class against the allowance; requests skipped as unchanged; requests deferred *(BP §35, feature 003)*. *Measurable since 003 (v1.4)* at the operator-only `GET /monitoring/budget` route.
 - **KPI-11 Verified share (v1.1):** % of stored scholarships that are `verified` under FR-VERIFY-8, versus `listed` *(feature 004)*.
 
 ## 29. Acceptance Criteria (product-level, from phase DoDs)
@@ -296,6 +296,7 @@ All 8 decisions are **approved and incorporated**. None remain open at the produ
 | OD-14 *(v1.2, 2026-10-27)* | The agent behaviour required by FR-ROUTE, FR-AGENTIC and FR-APP is re-implemented as genuine agents in feature 011, after 005 (framework per Blueprint §21) | §9, §35 *(ADR-0015)* |
 | OD-15 *(v1.2, 2026-10-27)* | A capability counts as delivered only when it is reachable from an entry point and tested from it | §29 AC-6 |
 | OD-16 *(v1.3, 2026-10-29)* | Security hardening scope fixed by the owner: redirect-aware address check including candidate validation; operator-only reads of fetch logs, monitoring run detail and candidate validations; operator grants audited; Gmail (App Password) as the mail provider | §9, §14 FR-DISC-8, §26 NFR-SEC-4, NFR-SEC-7 (ADR-0016) |
+| OD-17 *(v1.4, manager decisions during 003 specification)* | Quota-governance scope fixed: the `source_rules set` operator command is an audited action; the temporary-unavailable answer (HTTP 503 + retry time) covers any provider failure on a user-facing route, not only an exhausted allowance | §22 FR-VERIFY-9, §26 NFR-SEC-7, §27 NFR-REL-4 (ADR-0014 amendments D-1, D-2) |
 
 **Remaining operational (non-blocking) configuration** — not product Open Decisions: exact numeric KPI targets and per-source freshness windows (set during operations, per OD-4); the concrete initial seed source list (set under governance, per OD-5). These are intentionally deferred and do **not** block PRD lock.
 
@@ -336,6 +337,7 @@ All 8 decisions are **approved and incorporated**. None remain open at the produ
 | Reachability acceptance AC-6 *(v1.2)* | §23 (amended v1.8) |
 | Amended roadmap 010 → … → 008/009 *(v1.2)* | §22 (amended build order), §47 |
 | 010 delivered; OD-16 *(v1.3)* | §14, §19, §20, §22 status update, §27 A22–A25, §48; ADR-0016 |
+| 003 delivered; OD-17 *(v1.4)* | §14, §21, §22 status update, §27 A26, §33, §35, §36, §49; ADR-0014 |
 
 ## 34. Amendments — v1.1 *(2026-10-25)*
 
@@ -396,6 +398,25 @@ Feature **010 security hardening** shipped: merged on 2026-11-02, deployed on 20
 
 **v1.3 consistency audit:** no requirement was removed or weakened; NFR-SEC-4 and NFR-SEC-7 became stricter (redirects, operator grant); FR-DISC-8 is narrowed further, never loosened; student-facing capabilities are unchanged; architecture details (the database role, the hosting) stay in the Blueprint (C-4). No contradiction found.
 
+## 37. Amendments — v1.4 *(2026-11-30)*
+
+Feature **003 LLM quota governance and cheap monitoring** shipped: merged on 2026-11-28, deployed on 2026-11-29, 11 of 13 post-deploy checks passed (2 MANUAL, confirmed by hand). While specifying it, the manager recorded two dated deviations as one product decision, OD-17, covering 003 spec D-1 and D-2. It is added here without changing or deleting any earlier requirement; existing IDs are unchanged.
+
+| # | Change | Section | Decision | Why (one line) |
+|---|---|---|---|---|
+| 1 | Version, status, date, source of truth → Blueprint v1.10 | header | — | Records the amendment |
+| 2 | 003 delivered | §9-equivalent roadmap note | — | Roadmap state |
+| 3 | FR-VERIFY-9: delivered — every LLM route answers a provider failure with 503, never 500 | §22 | OD-17 (D-2) | A quota error must never look like a server error |
+| 4 | NFR-SEC-7: extended to the `source_rules set` operator command | §26 | OD-17 (D-1) | Who changes a source's extraction rules or interval must be traceable |
+| 5 | NFR-REL-4, NFR-REL-5: delivered, with the concrete numbers | §27 | — | The budget and cadence mechanisms are now measurable, not only designed |
+| 6 | KPI-10: measurable at `GET /monitoring/budget` | §28 | — | The route operators use is now built |
+| 7 | OD-17 | §32 | — | Decision record |
+| 8 | Traceability row | §33 | — | Each new item traces to the Blueprint |
+
+**Roadmap (product view):** ~~010~~ delivered → ~~003~~ delivered → 004 trustworthy records → 006 coverage at scale → 005 matching for any profile → 011 agent layer → 007 application assistance → 008 frontend / 009 evals & KPIs.
+
+**v1.4 consistency audit:** no requirement was removed or weakened; NFR-SEC-7 and FR-VERIFY-9 became stricter (one more audited action, one more failure kind answered safely); the free-tier constraint (C-5) is now an enforced gate, not only an assumption; student-facing capabilities (matching, Q&A, alerts) are unchanged; the deterministic extraction rules this feature built are shipped disabled, so no groundedness rule (NFR-2, NFR-REL-6) is weakened; architecture details (the budget gate's internals, the database tables) stay in the Blueprint (C-4). No contradiction found.
+
 ---
 
 # PRD Validation Report (Stage 1 — Final)
@@ -424,6 +445,6 @@ No contradictions. Audit checks performed and passed:
 **5. Readiness**
 The PRD is internally consistent, standalone, and requires no chat history to understand. All approved decisions are incorporated with preserved requirement IDs and traceability.
 
-**PRD STATUS: FINAL / LOCKED ✅** (Stage 1 complete — consistency audit passed.) **Amended to v1.1 on 2026-10-25** (OD-9…OD-12, §34; v1.1 consistency audit passed). **Amended to v1.2 on 2026-10-27** (OD-13…OD-15, §35; v1.2 consistency audit passed). **Amended to v1.3 on 2026-11-21** (OD-16, §36; v1.3 consistency audit passed).
+**PRD STATUS: FINAL / LOCKED ✅** (Stage 1 complete — consistency audit passed.) **Amended to v1.1 on 2026-10-25** (OD-9…OD-12, §34; v1.1 consistency audit passed). **Amended to v1.2 on 2026-10-27** (OD-13…OD-15, §35; v1.2 consistency audit passed). **Amended to v1.3 on 2026-11-21** (OD-16, §36; v1.3 consistency audit passed). **Amended to v1.4 on 2026-11-30** (OD-17, §37; v1.4 consistency audit passed).
 
 *Scope note:* Excludes architecture, implementation specs, and code, per request. Ready to derive/confirm the Master Blueprint and subsequent Spec-Driven artifacts in a later stage.
