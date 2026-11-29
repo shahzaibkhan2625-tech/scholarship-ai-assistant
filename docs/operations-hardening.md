@@ -313,6 +313,7 @@ changes.
 | Gmail login fails although the App Password looks right; the stripped password is 19 characters instead of 16 | The copy from Google's page contains non-breaking spaces (U+00A0), not only normal spaces | Fixed in code (all whitespace is removed before login). Older images: retype the password by hand without spaces |
 | On the VM `podman ps` shows nothing, `podman inspect` says "no such object", `docker compose` is not found, plain `python` in the container lacks the dependencies, or every podman command prints `retrieving lock 0 for pod ...: file exists` | The containers are **rootful**: every podman command needs `sudo`. There is no `docker compose`; use `sudo /usr/local/bin/podman-compose`. In the backend container the dependency Python is `/app/.venv/bin/python`. The lock message comes from an orphaned empty pod in `opc`'s rootless store | Prefix with `sudo`; use the full podman-compose path and `/app/.venv/bin/python` (or `uv run`); for the lock message, as `opc`: `podman pod ps`, then `podman pod rm -f <pod id>` (it has 0 containers) |
 | `/metrics` through Caddy returns 200 instead of the expected 404 | Tested with `Host: 127.0.0.1` (e.g. `curl https://127.0.0.1/metrics`), which doesn't match the Caddyfile's site block (keyed on `$SITE_ADDRESS`, the public IP); the request falls through to Caddy's unmatched default instead of hitting the `@metrics` guard | use the public IP as the Host, e.g. `curl https://<public-ip>/metrics`, or pass `-H "Host: <public-ip>"` |
+| In PowerShell, a `Read-Host` line pasted together with the next line (or a multi-line paste) runs, and `Read-Host` takes the **next pasted line** as its input (happened three times on 2026-11-29; nothing reached the VM) | `Read-Host` reads whatever follows in the paste buffer | Paste a `Read-Host` line **alone** and type the secret by hand |
 
 ## 13. Deployment record
 
@@ -391,6 +392,33 @@ the document-persistence redeploy check (§10), and the first production retenti
 
 Defects found in production: Neon rejects `\password` (§12, §14, spec deviation D-5), fixed on `fix/010-post-deploy`; Google's App Password can contain non-breaking spaces (§12), caught during the deploy before it caused a failure and fixed in code on this branch.
 
+### 003 deployment record
+
+| | |
+|---|---|
+| Deployed | 2026-11-29, container start 16:19:58 UTC (from the "scheduler configuration" log line) |
+| Branch / commit | `main` @ `50ff75e` (the VM pull went `33eeabd` -> `50ff75e`, so the `fix/010-post-deploy` commits are live too: alerts whitespace fix, role script without `\password`, dnspython 2.9.2 / soupsieve 4.1.3) |
+| Previous image id (rollback) | `3381b6011c53`, tagged `localhost/scholarship-ai-assistant_backend:pre-003` before the build |
+| New image id | `006c15f430de` |
+| `.env` backup | `.env.pre-003` on the VM, mode 600. No `.env` change was needed. |
+| Alembic | Pre-flight `alembic current` (pre-003 image, owner URL): `a807daf8460e`. Migration with the new image: `a807daf8460e` -> `b4e7a91c3d52` (head) |
+| Role script re-run (`migration_role=neondb_owner`, `skip_password=1`) | flags login/super/createdb/createrole/bypassrls = t/f/f/f/f; `can_create_in_public` f; `scholarship_app` SELECT/INSERT/UPDATE/DELETE on `llm_budget_ledger`, `llm_budget_state`, `source_check_state`, `classify_pending` all t; `audit_log` insert t, update f, delete f; `llm_budget_ledger` rows 0 |
+| Containers | Recreated in the §10 step 3 order; both Up; `/health` `{"status":"ok"}` |
+| Start-up log | "scheduler configuration": tick 360; cadence weekly 1440 / monthly 10080 / quarterly 10080 / annual 10080 / undeclared 1440; `source_overrides` []; `forced_full_recheck_days` 7; generation allowance 20; embedding allowance null; user-facing reserve 8; ladder offsets backfill 0 / monitoring 2 / validation 4; backfill share 6; timezone America/Los_Angeles. No `owner-level rights` warning, no Traceback (the two "error" matches were INFO lines from the logger named `uvicorn.error`). |
+
+| Post-deploy check | Result | Notes |
+|---|---|---|
+| 1-6 | PASS | `post_deploy_check.py` |
+| 7. Alert e-mail within 5 minutes (manual) | MANUAL, not re-run | Last PASS 2026-11-21 under 010. This deploy also shipped the SMTP app-password whitespace strip (covered by `tests/services/test_alerts_email.py`). |
+| 8-12 | PASS | `post_deploy_check.py` |
+| 13. Start-up line (manual) | MANUAL, confirmed by hand | The "scheduler configuration" log line above. |
+
+`post_deploy_check.py` ended with "RESULT: no failures (checks 7 and 13 are manual)".
+
+Operational event: the owner had lost both account passwords (the owner operator account and the fixed check account). Both were reset on 2026-11-29 with the procedure in "Account password reset (owner procedure)" after §14. Not written to `audit_log`.
+
+Open: the `MONITORING_INTERVAL_MINUTES` decision and the SC-001 / SC-007 results (T326, due about 2026-12-06), and T319-T321 (HEC snapshot and rule set).
+
 ## 14. Database roles
 
 Two database roles, two URLs (feature 010, ADR-0016, FR-DBROLE-1..6). The app never holds owner rights.
@@ -425,6 +453,18 @@ unset APP_ROLE_PASSWORD OWNER_DIRECT_URL
 - **Re-run the script after every migration run** (it is idempotent and does not touch the password). CI does the same after `alembic upgrade head`.
 - Rotating the password: run only the `ALTER ROLE` step above with a new password, update `DATABASE_URL` in `.env`, recreate the containers in the §10 step 3 order.
 - If the start-up log shows `database credentials have owner-level rights`, the backend is connected as an owner-level role: stop and fix `DATABASE_URL`.
+
+### Account password reset (owner procedure)
+
+There is no HTTP password-reset route. If an account password is lost, the owner resets it from the VM:
+
+1. In PowerShell, read the new password with `Read-Host -MaskInput` into a variable (type it by hand; see §12).
+2. Pipe a short Python snippet, with the password, over ssh stdin into `sudo podman exec -i scholarship-ai-assistant_backend_1 /app/.venv/bin/python -`.
+3. The snippet looks up the account by `<email>`, sets `password_hash = app.core.security.hash_password(<password>)` through `SessionLocal` and commits, then reads the row back and confirms it with `verify_password(<password>, <hash>)` (must print `True`).
+
+Why this is acceptable: it uses the app's own hash function (bcrypt, 8-72 bytes enforced), runs as the least-privilege `scholarship_app` role, and the secret exists only on stdin: never on a command line, in a file or in shell history.
+
+Gap: the reset is **not audited** (nothing is written to `audit_log`). Record each use in §13. A proper operator CLI for password resets (audited, no ad-hoc snippet) is a candidate for a later feature, not built now.
 
 ## 15. Deploy 010
 
