@@ -1,6 +1,6 @@
 # Research: Trustworthy Scholarship Records (004)
 
-Phase 0 output for `specs/004-trustworthy-scholarship-records/plan.md`, written 2026-12-04. Each entry is Decision, Rationale, Alternatives and Evidence. Everything here comes from reading the code on `main` (Alembic head `b4e7a91c3d52`) and the sources named in the spec; **nothing was measured against production or a live website in this phase** and nothing called the LLM. Where a decision depends on production data, the exact read-only SQL is in "Read-only checks for the owner to run" at the end and the plan is designed for both outcomes.
+Phase 0 output for `specs/004-trustworthy-scholarship-records/plan.md`, written 2026-12-04. Each entry is Decision, Rationale, Alternatives and Evidence. Everything here comes from reading the code on `main` (Alembic head `b4e7a91c3d52`) and the sources named in the spec; **nothing was measured against production or a live website in this phase** and nothing called the LLM. Where a decision depended on production data, the exact read-only SQL is in "Read-only checks for the owner to run" near the end, and the owner's results of 2026-12-04 are in "Results of the read-only checks (2026-12-04)" after it; the plan now states the real outcomes.
 
 ## R-01 Where `verified` may be set
 
@@ -14,7 +14,7 @@ Phase 0 output for `specs/004-trustworthy-scholarship-records/plan.md`, written 
 
 ## R-02 `listed` in the database
 
-**Decision.** Add `LISTED` to the Python `VerificationStatus`; the column is `Enum(..., native_enum=False)` (`models/scholarship.py:113-117`), which SQLAlchemy 2 stores as VARCHAR of the longest member name and does not guard with a CHECK constraint unless `create_constraint=True` is given. The creating migration (`603848a52d5b`, line 66) does not pass it. The stored value is the member **name** (`LISTED`). The reclassification is a data step in the 004 revision, with a side table so it can be undone. SQL 4 below confirms the column length and that no CHECK constraint exists; **if either is wrong the revision first widens or drops it** (design for both outcomes).
+**Decision.** Add `LISTED` to the Python `VerificationStatus`; the column is `Enum(..., native_enum=False)` (`models/scholarship.py:113-117`), which SQLAlchemy 2 stores as VARCHAR of the longest member name and does not guard with a CHECK constraint unless `create_constraint=True` is given. The creating migration (`603848a52d5b`, line 66) does not pass it. The stored value is the member **name** (`LISTED`). The reclassification is a data step in the 004 revision, with a side table so it can be undone. **SQL 4 on production (2026-12-04) confirmed**: `verification_status` VARCHAR(11), `lifecycle_status` VARCHAR(18), 0 CHECK constraints; the migration changes data only.
 
 **Rationale.** Adding a value to a non-native enum needs no `ALTER TYPE`; the risk is only a length limit or a CHECK, both read by SQL 4. The side table `verification_reclassification` is what makes the one non-additive step reversible: without it a downgrade could not tell a former `VERIFIED` row from a row promoted later.
 
@@ -44,7 +44,7 @@ Phase 0 output for `specs/004-trustworthy-scholarship-records/plan.md`, written 
 
 **Rationale.** What is stored today for listing-created records is the source homepage (V-02; `agents/discovery/agent.py:175`, `source_monitor/graph.py:297,316`, `ingestion/graph.py:549`) and the extracted `detail_url` is dropped (P4-EL-2: `clean_html_to_text` removes every `href`, `tools/extract_listing.py:99-106`; ingestion never stores `detail_url`). The LLM cannot be the source of a link (it never sees one). HEC's deterministic rule set can read hrefs (`tools/rule_extract.py:61-64,114`) but is shipped disabled and needs an owner-approved parity check first (Blueprint §49 open item 3), so 004 cannot depend on it. Reading the anchors from the page the connector already trusts is the smallest design that yields a grounded link: the anchor text containing the verbatim name is the same kind of evidence as the name grounding (`extract_listing.py:141`).
 
-**Expected outcomes (to be measured, not assumed).** HEC: its listing is a card list with a "read more" anchor per card (`seed_sources.yaml:127-132` names `ul.card-info-container li.card` and `a.read-more-arrow`), so most records are expected to resolve if the anchor text or its card contains the name; the anchor text itself is "read more", so the **card text**, not the anchor text, is where the name appears, which the plain-anchor rule would miss. The design therefore extends the rule to "the anchor, or the nearest enclosing card/list item (parent up to three levels), whose text contains the name" with the uniqueness requirement unchanged. EACEA: a catalogue whose entries may link to programme sites on other domains; those stay `listed` (OQ-8). The `dry-run` subcommand prints, per source, `found / not_found / ambiguous / off_domain` counts with no LLM request, so the owner sees the real numbers before anything is spent.
+**Per-source outcomes (web pages, not measured in this phase; `dry-run` measures them).** SQL 1 (2026-12-04) shows every one of the 57 records needs its page found. HEC: its listing is a card list with a "read more" anchor per card (`seed_sources.yaml:127-132` names `ul.card-info-container li.card` and `a.read-more-arrow`), so most records are expected to resolve if the anchor text or its card contains the name; the anchor text itself is "read more", so the **card text**, not the anchor text, is where the name appears, which the plain-anchor rule would miss. The design therefore extends the rule to "the anchor, or the nearest enclosing card/list item (parent up to three levels), whose text contains the name" with the uniqueness requirement unchanged. EACEA: a catalogue whose entries may link to programme sites on other domains; those stay `listed` (OQ-8). The `dry-run` subcommand prints, per source, `found / not_found / ambiguous / off_domain` counts with no LLM request, so the owner sees the real numbers before anything is spent.
 
 **Alternatives.** Ask the LLM for the URL (rejected: invented links, the P4-EL-2 failure). Follow every link on the listing (breaks Principle IV and the registry fetch gate). Let the owner paste each URL (not scalable; an operator CLI `set-url` is a possible later addition, not designed here). Enable HEC's rules and use `detail_url` (a 003 owner decision, not 004's).
 
@@ -126,6 +126,14 @@ Phase 0 output for `specs/004-trustworthy-scholarship-records/plan.md`, written 
 
 **Evidence.** `docs/operations-hardening.md` §10 step 3, §14, §15 step 3, §16, §12.
 
+## R-17 Meaning and storage of country (manager decision R-4, 2026-12-04)
+
+**Decision.** `scholarships.country` is the host / study country; eligible nationalities are `nationality` requirement rows. Both extraction prompts define it. The 57 legacy values are copied verbatim to `scholarship_fields.country_raw` (meaning unknown) by the migration and are not mapped; the legacy column is left as it is and is replaced only by the confirmation step. New values are split on commas, mapped case-insensitively through an ISO 3166-1 alpha-2 table in code, stored as the list `scholarship_fields.countries` (`known` only when grounded by confirmation, else `inferred`), and the single column is set only when exactly one code results. Group or region names stay raw in `country_groups` with `conditional` and are never expanded.
+
+**Rationale.** SQL 5 shows the column mixes host country, eligible nationality ("Pakistan" on 17 records), several countries in one string (8 records) and groups (3 records). Blueprint section 14 places `country` beside `university_id`; nationality is a profile field and a requirement category; the prompts (`extract_listing.py:56`, `extract_requirements.py:18`) never defined `country`. Mapping legacy values would guess their meaning; keeping them verbatim loses nothing. A list plus a single column keeps the existing single-valued consumers (`agents/matching/agent.py:68`, chunk payload) working while allowing several host countries.
+
+**Alternatives.** Map legacy values to ISO codes (a guess about meaning). Null the legacy column (changes current Q&A and matching prompts for no confirmed gain; the manager did not ask for it). Expand groups into member countries (feature 005's alias work).
+
 ## Read-only checks for the owner to run
 
 Run each in its own session as the owner or `scholarship_app` (psql 14+). Each block is read-only, returns aggregates only and contains no personal data. Paste the results back; none of the plan's decisions is blocked, each one is designed for both outcomes.
@@ -141,7 +149,7 @@ FROM scholarships;
 ROLLBACK;
 ```
 
-If `bare_host_urls` equals `scholarships` (expected), every record needs its page found by R-05. If it is lower, the other rows already have a page URL and the step uses it directly.
+Result (2026-12-04): `bare_host_urls` equals `scholarships` (57 of 57), so every record needs its page found by R-05.
 
 **SQL 2, duplicate scholarships (decides whether `merge_duplicates` has work).**
 
@@ -155,9 +163,9 @@ FROM (
 ROLLBACK;
 ```
 
-Zero groups: the merge command is a reported no-op and FR-DATA-4 reduces to prevention. Non-zero: the dry-run lists groups before anything is changed.
+Result (2026-12-04): 0 groups, so the merge command is a reported no-op today and FR-DATA-4 is prevention plus the command (kept, dry-run default, for future data).
 
-**SQL 3, candidate `www.` duplicates (decides whether `merge_candidates` has work).**
+**SQL 3, candidate `www.` duplicates (decided whether a candidate merge command had work).**
 
 ```sql
 BEGIN READ ONLY;
@@ -189,9 +197,9 @@ FROM scholarships GROUP BY 1, 2 ORDER BY n DESC;
 ROLLBACK;
 ```
 
-Expected: `character varying` of length 11 or more, no check constraint mentioning the status columns, stored values in upper case (`VERIFIED`, `UNVERIFIED`). A shorter length or a CHECK means the revision widens or drops it first.
+Result (2026-12-04): VARCHAR(11) and VARCHAR(18), 0 CHECK constraints, pairs as in the results section below.
 
-**SQL 5, what the records hold today (decides expected confirmation value).**
+**SQL 5, what the records hold today.**
 
 ```sql
 BEGIN READ ONLY;
@@ -246,3 +254,18 @@ ROLLBACK;
 ```
 
 (The second query exists only after the migration.) Qdrant has no SQL: `python -m app.services.reindex_chunks dry-run` prints point counts per page and how many stale generations exist, without changing anything.
+
+## Results of the read-only checks (2026-12-04)
+
+Run by the owner on production with `BEGIN READ ONLY ... ROLLBACK`, aggregates only. SQL 8 is a post-deploy measurement and has not been run.
+
+| Check | Result | What it decides |
+|---|---|---|
+| SQL 1, `official_scholarship_url` | 57 scholarships, 2 distinct values, **57 of 57 are bare host URLs** | Every record needs its own page found by R-05 |
+| SQL 2, duplicate scholarships | **0 groups** by normalised name | `merge_duplicates` is a reported no-op today; FR-DATA-4 is prevention plus the command (kept, dry-run default, for future data) |
+| SQL 3, `www.` candidate duplicates | **0 pending groups** | A candidate merge command has nothing to do; **`merge_candidates` is dropped** (the manager accepted either; dropped) |
+| SQL 4, status columns | `verification_status` **VARCHAR(11)**, `lifecycle_status` **VARCHAR(18)**, **0 CHECK constraints**. (verification, lifecycle) pairs: **(VERIFIED, VERIFIED) 44, (VERIFIED, UPDATED) 12, (UNVERIFIED, NEWLY_DISCOVERED) 1** | The migration changes data only, no column DDL. The migration test uses exactly these three pair counts as its fixture. The 12 (VERIFIED, UPDATED) rows keep lifecycle `updated` and become `listed` (plan, Story 1 item 2) |
+| SQL 5, record contents | country NULL **23**; funding_status known **16**; records with any requirement row **0**. Country values: NULL 23, "Pakistan" 17, "Afghanistan" 2, and one each of "Azerbaijan", "China", "France", "Hungary", "Bangladesh", "usa", "USA", "Pakistan, UK", "Pakistan, Sri Lanka", "China, Pakistan", "Pakistan, Bangladesh", "USA, Pakistan", "OIC Least Developed Countries", "Commonwealth countries", "Central Asia" | Country design: decision R-4 (R-17 below). No record has a requirement row, so eligibility grounding is entirely new and `verified` starts at 0 |
+| SQL 6, dependents | matches **0**, alerts **0**, applications **0**, scholarship_sources **57**, scholarship_fields **124**, requirements **0**, classify_pending **0** | No user data depends on any record: migration and merge risk is low in production today. The code and tests still cover every dependent table |
+| SQL 7, records per source | `www.hec.gov.pk` **42**, `www.eacea.ec.europa.eu` **15** | The confirmation step fetches two listing pages per pass |
+

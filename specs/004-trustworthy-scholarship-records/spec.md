@@ -32,11 +32,24 @@ Facts as of 2026-12-04:
 - **Process (FR-PROC-2)**: the Blueprint §22 rows still say "fix or retire EACEA extraction" (v1.7 row) and "T140" (2026-10-27 row). The manager amends them when 004 closes, with a dated note and the original text kept, exactly as 003 did for its D-1 and D-2.
 - **Minor, non-blocking observation (NOT a requirement)**: EACEA's fetch **failure** rate over the same 30 days was 29 of 208 (about 14%), against HEC's 1 of 214 (about 0.5%). This is flagged as a candidate follow-up item for the manager; it is not a 004 deliverable and nothing below depends on it.
 
+### Dated deviation D-2 (2026-12-04): a record is indexed when its own page is found and fetched
+
+- **What this spec said before (original text, kept)**: US4 scenario 1: "Given a record created by discovery, When discovery finishes, Then its page is indexed and a Q&A question about it can be answered from its chunks." FR-INDEX-1: "A record created by discovery MUST be indexed so Q&A can answer about it." SC-009: "A record created by discovery can be retrieved by Q&A in 100% of fixture cases." Entry-point map row: "Discovered records indexed (FR-INDEX-1) | `POST /discovery` | the route, then a Q&A call".
+- **Why it cannot hold**: the page a listing was read from is not the record's page. What is stored today as the record's URL is the source homepage (audit V-02; read-only check SQL 1 on 2026-12-04: 57 of 57 records hold a bare host URL, 2 distinct values). Indexing the listing page or the homepage under each record would put other records' text, or no relevant text, behind every Q&A answer for it.
+- **Decision (manager, 2026-12-04, OQ-1)**: a record is indexed **when the confirmation step finds and fetches its own page** (FR-VERIFY-3), under the backfill class, not when discovery finishes. A record whose own page is never found is **not indexed**, and Q&A answers Unknown for it. US4 scenario 1, FR-INDEX-1, SC-009 and the entry-point map row below are amended accordingly.
+- **Process (FR-PROC-2)**: the Blueprint section 31 INDEX step ("for every ingested record", audit R-06) differs from this; the manager records it in the Blueprint and PRD when 004 closes (see Notes for manager).
+
 ### Decisions already made by the project manager (2026-12-04)
 
 - **R-1 Embeddings provider**: no change. Embeddings stay on the current Gemini embedding model: the default model name is `backend/app/core/config.py:71` (`LLM_EMBEDDING_MODEL = models/gemini-embedding-001`) and the vector size is `backend/app/core/llm.py:22` (`EMBEDDING_DIMENSIONS = 768`); `app/rag/embed.py` is only a pass-through to them. *Why: no cost or quality case was found to switch.* This closes the "embeddings decision" item of the §22 row; the only 004 work that touches embeddings is FR-INDEX-1..4, which do not change the provider or the vector size.
 - **R-2 DAAD, Stipendium Hungaricum and KAUST**: `discovery_role` stays `false` in this feature. *Why: enabling them needs a robots.txt compliance review, which belongs to feature 006 (source expansion), not to record trustworthiness.* Recorded under Out of scope as "deferred to 006".
 - **R-3 Deploy automation**: 004 ships a one-shot deploy script so a production deploy is one command instead of about 1.5 hours of manual steps. *Why: the owner runs every deploy by hand; 003's deploy took about 1.5 hours and several paste errors (runbook §12, the `Read-Host` row). The script performs the existing runbook procedure; it does not change it.*
+- **R-4 Meaning and storage of country (2026-12-04)**: `scholarships.country` means the **host / study-destination country** (where the scholarship is held). *Why: Blueprint section 14 places `country` beside `university_id` and gives `universities` its own country; nationality is a separate profile field (Blueprint section 14 `profiles`, PRD FR-PROFILE-2) and a separate requirement category (`nationality`). The extraction prompts (`extract_listing.py:56`, `extract_requirements.py:18`) never defined `country`, which is why stored values mix host country and eligible nationality.* Consequences:
+  - **Eligible nationalities** are stored as `requirements` rows with category `nationality`, never in `country`.
+  - **Both extraction prompts** get an explicit definition of `country` (host / study country) and an instruction that eligible nationalities go to requirements; tests pin both.
+  - **Legacy values (all 57 pre-004 rows)**: the meaning is unknown. Every non-null value is copied verbatim to a `scholarship_fields` row `country_raw` (`value_status` `unknown`, reason "meaning not confirmed: pre-004 prompt did not define country") **before** any change, and is **not** mapped into the host-country list (that would be a guess). No legacy value is lost.
+  - **New values**: split on commas; map each part case-insensitively through an ISO 3166-1 alpha-2 table in code (its first entries cover every value seen in the 2026-12-04 read-only check: Pakistan, Afghanistan, Azerbaijan, China, France, Hungary, Bangladesh, USA/usa, UK, Sri Lanka); store the list as a `scholarship_fields` row `countries` (`value_status` `known` only when grounded by the confirmation step, `inferred` when it comes from a listing); set the single `scholarships.country` column only when exactly one code results, else NULL. Case variants map to one code. **Group or region names** ("Commonwealth countries", "OIC Least Developed Countries", "Central Asia") stay raw text with `value_status` `conditional` and are never expanded into member countries (feature 005's alias work). The table is reusable by 005's alias matching.
+  - **Out of scope**: re-deriving the host country of legacy rows other than through the confirmation step.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -85,11 +98,12 @@ Country is normalised when stored, a funding value the source states is kept, a 
 
 **Why this priority**: these are the record defects named in the §22 row; they follow the verified/listed semantics because a record that cannot be trusted cannot be made trustworthy by status alone.
 
-**Independent Test**: Ingest a fixture page with a country alias, a stated funding amount, an expired deadline, and the same scholarship twice from two sources: the stored record has a normalised country, the funding value, an expired/closed state, and exists once.
+**Independent Test**: Ingest a fixture page with a country alias, a stated funding amount, an expired deadline, and the same scholarship twice from two sources: the stored record has its host-country codes (list and single column per R-4), the funding value, an expired/closed state, and exists once.
 
 **Acceptance Scenarios**:
 
-1. **Given** a source stating a country in a non-canonical form, **When** the record is stored, **Then** the stored country is the normalised value.
+1. **Given** a source stating one or more host countries in any case or alias (for example "usa", "UK", "Pakistan, Sri Lanka"), **When** the record is stored, **Then** the codes are stored as the `countries` list and `scholarships.country` holds the single code only when exactly one results (decision R-4).
+1a. **Given** a pre-004 record with a country value, **When** the migration runs, **Then** the value is copied verbatim to `country_raw` as meaning-unknown and is not mapped into `countries`; a group name such as "Commonwealth countries" stays raw text marked conditional.
 2. **Given** a source stating a funding value, **When** the normalizer runs, **Then** the value is kept on the record, with its value-status and evidence, not dropped.
 3. **Given** a record whose deadline has passed or whose source says it is closed, **When** lifecycle is evaluated, **Then** it is set to closed or expired; today these states are never set.
 4. **Given** the same scholarship found twice, **When** it is ingested, **Then** one record results, not two.
@@ -107,7 +121,8 @@ Records found by discovery are indexed so Q&A can answer about them, and re-inge
 
 **Acceptance Scenarios**:
 
-1. **Given** a record created by discovery, **When** discovery finishes, **Then** its page is indexed and a Q&A question about it can be answered from its chunks.
+1. **Given** a record created by discovery whose own page the confirmation step finds and fetches, **When** that step finishes for it, **Then** its page is indexed and a Q&A question about it can be answered from its chunks (amended by D-2; original: "When discovery finishes").
+1a. **Given** a record whose own page is never found, **When** a student asks Q&A about it, **Then** it is not indexed and the answer is Unknown (D-2).
 2. **Given** a page ingested twice, **When** the second ingest completes, **Then** the stored points for that page equal one ingest's worth and no chunk of the first ingest's old text is retrievable (BR-04 turns from 4 distinct point ids after 2 ingests to 2).
 3. **Given** a stored chunk, **When** its payload is read, **Then** it carries `section_type`, `degree_level` and `country` in addition to `scholarship_id`, `source_url`, `text`, `retrieved_at` (audit R-01).
 4. **Given** `POST /scholarships/match-url` re-ingests a URL on every call, **When** it is called twice for the same URL, **Then** the index holds one set of chunks for it.
@@ -157,7 +172,7 @@ The conflict policy that is meant to decide between disagreeing sources actually
 - **Re-index fails half way**: the page keeps its old chunks until the replacement chunks are written; a failure never leaves a page with no chunks.
 - **Merging duplicates**: a known value is never overwritten by an unknown one.
 - **Conflicting values with equal rank**: the record is marked `conflicting`, not resolved by guess.
-- **Country not recognised**: stored as unknown with its raw value kept in evidence; never mapped by guess.
+- **Country not recognised or a group name**: the raw text is kept (`country_raw`, or `country_groups` with `conditional`), never mapped or expanded by guess; the single column stays NULL.
 
 ## Requirements *(mandatory)*
 
@@ -177,7 +192,7 @@ The conflict policy that is meant to decide between disagreeing sources actually
 
 ### Functional Requirements: Record data (FR-DATA)
 
-- **FR-DATA-1**: Country MUST be normalised when the record is stored (storage side), not only at read or match time. *(Blueprint §22, v1.7 row, "storage-side country normalisation".)*
+- **FR-DATA-1**: Country MUST be normalised when the record is stored (storage side), not only at read or match time, under decision R-4: `country` is the host / study country; eligible nationalities go to `nationality` requirement rows; legacy values are copied to `country_raw` untouched and unmapped; new values are split on commas and mapped through the ISO alpha-2 table to a `countries` list, the single column set only when exactly one code results; group names stay raw and `conditional`; both extraction prompts define `country`. *(Blueprint §22, v1.7 row, "storage-side country normalisation"; manager decision R-4.)*
 - **FR-DATA-2**: A funding value that the source states MUST be kept on the record, with its value-status and evidence, and MUST NOT be dropped by the normalizer. *(Blueprint §22, 2026-10-27 row, "funding value dropped by the normalizer".)*
 - **FR-DATA-3**: Closed and expired lifecycle states MUST be set when a deadline has passed or the source says the programme is closed; they are never set today. A provider or fetch failure MUST NOT cause either state (FR-VERIFY-11). *(Blueprint §22, 2026-10-27 row, "closed/expired never set".)*
 - **FR-DATA-4**: One scholarship MUST be one record: ingestion MUST NOT create a second record for a scholarship it already holds, and existing duplicate rows MUST be reduced to one record each without overwriting any known value with an unknown one. *(Blueprint §22, 2026-10-27 row, "duplicates"; audit S-04: the dedup key applies only when name, university and intake are all non-empty, so it never matches listing candidates; lookup is by exact normalised name only; a vector near-duplicate returns `flag_for_review`, which nothing reads, and the record is inserted as a new row; `app/services/dedup.py:73,97`, `scholarship_repo.py:44-54`.)*
@@ -186,7 +201,7 @@ The conflict policy that is meant to decide between disagreeing sources actually
 
 ### Functional Requirements: Search index (FR-INDEX)
 
-- **FR-INDEX-1**: A record created by discovery MUST be indexed so Q&A can answer about it. *(Blueprint §22, 2026-10-27 row, "discovered records not indexed for Q&A".)*
+- **FR-INDEX-1**: A record created by discovery MUST be indexed so Q&A can answer about it, **when the confirmation step finds and fetches its own page** (deviation D-2); a record whose page is never found is not indexed. *(Blueprint §22, 2026-10-27 row, "discovered records not indexed for Q&A"; D-2. Original wording: "A record created by discovery MUST be indexed so Q&A can answer about it.")*
 - **FR-INDEX-2**: Re-ingesting a page MUST replace that page's earlier chunks; the number of stored points for a page after N ingests MUST equal one ingest's worth, and stale page text MUST NOT remain retrievable. This covers the re-ingest on every `POST /scholarships/match-url` call. A failed replacement MUST NOT leave the page with no chunks. *(Audit R-05; reproduced as BR-04: 4 distinct point ids after 2 ingests; `qdrant_client.py:85`, `url_match/graph.py:116-123`.)*
 - **FR-INDEX-3**: Each chunk's payload MUST carry `section_type`, `degree_level` and `country` as well as `scholarship_id`, `source_url`, `text` and `retrieved_at`. *(Audit R-01, which records the payload as only the latter four against the Blueprint; `app/rag/embed.py:20-37`.)*
 - **FR-INDEX-4**: Chunks already in the collection MUST be brought to the FR-INDEX-2 and FR-INDEX-3 shape by a one-off re-index run under the backfill class, or replaced when their page is next ingested; the plan chooses between them. The collection stays the single `scholarship_chunks` collection (audit R-04). *(Audit R-01, R-04, R-05.)*
@@ -200,7 +215,7 @@ The conflict policy that is meant to decide between disagreeing sources actually
 ### Process rules (Blueprint §23)
 
 - **FR-PROC-1 (entry-point rule)**: Every capability in this feature MUST be reachable from an API route, the scheduler, application start, a migration or an operator CLI command, and MUST have a test that starts from that entry point (map below). No capability may exist only as an internal helper.
-- **FR-PROC-2 (deviation stop rule)**: If implementation finds anything that differs from the Blueprint, the PRD or an ADR, work MUST stop and the owner MUST decide, with the decision recorded in both. Deviation D-1 above is the one recorded so far.
+- **FR-PROC-2 (deviation stop rule)**: If implementation finds anything that differs from the Blueprint, the PRD or an ADR, work MUST stop and the owner MUST decide, with the decision recorded in both. Deviations D-1 and D-2 above are the ones recorded so far.
 - **FR-PROC-3**: All LLM calls added by this feature MUST pass 003's gate with a declared priority class (003 FR-BUDGET-1, FR-BUDGET-3); no call may bypass it.
 
 #### Entry-point map (FR-PROC-1)
@@ -219,13 +234,15 @@ Route paths below are the existing ones in `backend/app/api/`; entries marked "p
 | Lifecycle and status agree (FR-VERIFY-7) | scheduler tick; `POST /monitoring/runs`; scholarship read route (`app/api/scholarships.py`) | the entry points, then a read of the record |
 | Evidence snippet stored and returned (FR-VERIFY-9) | scholarship read route (`app/api/scholarships.py`); `POST /scholarships/{id}/qa` | the routes |
 | Conflict policy runs in the live path (FR-VERIFY-10) | `POST /discovery` (ingestion); `POST /monitoring/runs` | the routes with two disagreeing fixture sources |
-| Country normalised at storage (FR-DATA-1) | `POST /discovery`; `POST /scholarships/match-url`; the monitoring run | the entry points, then a read of the stored row |
+| Country stored by the R-4 rules (FR-DATA-1) | `POST /discovery`; `POST /scholarships/match-url`; the monitoring run | the entry points, then a read of the stored row and its `countries` / `country_raw` rows |
+| Legacy country values copied to `country_raw` (R-4) | the Alembic migration | running it on a fixture holding the 2026-12-04 country values |
+| Both extraction prompts define `country` as host country (R-4) | `POST /scholarships/match-url`; `POST /discovery` (listing extraction) | the entry points with a fake provider that records the prompt text |
 | Funding kept (FR-DATA-2) | `POST /discovery`; `POST /scholarships/match-url` | the entry points, then a read of the stored row |
 | Closed and expired set (FR-DATA-3) | scheduler tick; `POST /monitoring/runs` | the tick function; the route |
-| One scholarship, one record; duplicate cleanup (FR-DATA-4) | `POST /discovery`; the duplicate-cleanup migration | the route twice with the same scholarship; the migration on a database with duplicate rows |
+| One scholarship, one record; duplicate cleanup (FR-DATA-4) | `POST /discovery`; the operator CLI `python -m app.services.merge_duplicates` (revised 2026-12-04: the earlier "duplicate-cleanup migration" is a dry-run-first CLI, because production has 0 duplicate groups and no migration merges rows) | the route twice with the same scholarship; the migration on a database with duplicate rows |
 | Ingestion back-off (FR-DATA-5) | scheduler tick; `POST /discovery` | the tick function; the route, with a persistently failing fixture page |
 | Alert gaps (FR-DATA-6) | `GET /alerts` after the triggering event (events listed in plan) | the route |
-| Discovered records indexed (FR-INDEX-1) | `POST /discovery` | the route, then a Q&A call |
+| Discovered records indexed when their own page is found (FR-INDEX-1, D-2; original row: `POST /discovery`, "the route, then a Q&A call") | the scheduler step `drain_record_confirmation`; operator CLI `python -m app.services.record_confirmation run` | the step function with a fake gate, provider, fetch and Qdrant, then `POST /scholarships/{id}/qa`; and a record whose page is never found stays unindexed and Q&A answers Unknown |
 | Re-ingest replaces chunks (FR-INDEX-2) | `POST /scholarships/match-url` called twice; `POST /discovery` called twice | the routes, then a count of points in a fake or test Qdrant |
 | Chunk payload metadata (FR-INDEX-3) | `POST /discovery`; `POST /scholarships/match-url` | the routes, then a read of a stored payload |
 | Existing chunks brought to the new shape (FR-INDEX-4) | operator CLI or scheduler backfill step (fixed in plan) | the CLI `main` or the tick function |
@@ -275,9 +292,9 @@ Route paths below are the existing ones in `backend/app/api/`; entries marked "p
 - **SC-006**: The confirmation backfill makes 0 LLM requests outside 003's gate and takes 0 requests from the user-facing reserve on a day when the allowance is fully used.
 - **SC-007**: After N ingests of the same page, the stored points for that page equal one ingest's worth (BR-04 case: 2 ingests leaves 2 point ids' worth, not 4), and 0 chunks of superseded text are retrievable.
 - **SC-008**: 100% of chunks written after this feature carry `section_type`, `degree_level` and `country`.
-- **SC-009**: A record created by discovery can be retrieved by Q&A in 100% of fixture cases.
+- **SC-009** (amended by D-2; original: "A record created by discovery can be retrieved by Q&A in 100% of fixture cases."): A record whose own page the confirmation step finds and fetches can be retrieved by Q&A in 100% of fixture cases, and a record whose page is never found is not indexed and gets an Unknown answer in 100% of fixture cases.
 - **SC-010**: The same `www.` link seen on three consecutive fetches creates 1 pending candidate row, not 3, in 100% of fixture cases; the non-`www.` case is unchanged.
-- **SC-011**: A stated country alias, a stated funding value, a past deadline, and a duplicate sighting each produce the specified stored result (normalised country, funding kept, closed/expired set, one record) in 100% of fixture cases.
+- **SC-011**: A stated country alias, a stated funding value, a past deadline, and a duplicate sighting each produce the specified stored result (host-country codes per R-4, funding kept, closed/expired set, one record) in 100% of fixture cases.
 - **SC-012**: A provider or fetch failure during confirmation changes 0 existing records (none closed, expired, emptied or downgraded by the failure itself) in 100% of fixture cases.
 - **SC-013**: Every capability of this feature appears in the entry-point map with a test whose first call is its entry point (FR-PROC-1), and the tasks audit confirms it.
 - **SC-014**: The EACEA item is closed by D-1 with no 004 task attached to it, and the Blueprint §22 amendment note is on the manager's close-out list.
@@ -286,3 +303,5 @@ Route paths below are the existing ones in `backend/app/api/`; entries marked "p
 ## Notes for manager
 
 - Blueprint §22 still carries the wording "fix or retire EACEA extraction" (v1.7 row, line 771) and "T140" (2026-10-27 row, line 785); §49 (v1.10) does not repeat either. That wording is stale (resolved by feature 002, re-verified 2026-12-04, deviation D-1) and needs updating when 004 ships.
+- Blueprint section 14 (`scholarships.country`) and PRD FR-INTEL-1 need a dated note defining `country` as the host / study-destination country (decision R-4) when 004 ships; eligible nationalities are `nationality` requirement rows.
+- Blueprint section 31 (INDEX step "for every ingested record") needs a dated note that a record is indexed when the confirmation step finds and fetches its own page (deviation D-2).

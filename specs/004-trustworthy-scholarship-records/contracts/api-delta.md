@@ -40,6 +40,7 @@ Today: `id, name, lifecycle_status, verification_status, last_verified_at, deadl
 - `deadline_state` is `date`, `rolling`, `not_applicable` or `unknown` (FR-VERIFY-1). `unknown` never qualifies a record for `verified`.
 - `official_page_url` and `confirmed_at` are `null` until the confirmation step has found the page or promoted the record (they come from `record_confirmation`).
 - `evidence` lists the facts that carry a grounded snippet (FR-VERIFY-9); a record with no confirmed facts returns `[]`. A snippet is at most 300 characters and is a verbatim quote from the page; it never contains secrets or page text beyond the quote.
+- `countries` (list of ISO alpha-2 codes, may be empty), `country_groups` (raw group names, may be empty) and `country_raw` (the verbatim pre-004 value, or `null`) are returned with their `value_status` (decision R-4: `country` is the host / study country; a pre-004 `country` value has an unconfirmed meaning). The single `country` string keeps its place and is `null` unless exactly one code is known.
 - Access level unchanged (any signed-in user, 404 on an unknown id).
 
 ## 3. `POST /scholarships/{id}/qa` (`api/qa.py:19-26`, `schemas/qa.py`)
@@ -77,4 +78,4 @@ New integer `alerts_dropped` on `MonitoringRunRead` (default 0): owner x event p
 
 ## 10. Operator CLIs (not HTTP; for completeness)
 
-Module names need manager approval (plan OQ-9): `python -m app.services.record_confirmation {status|dry-run|run --limit N}`, `normalize_countries`, `merge_duplicates`, `merge_candidates`, `reindex_chunks`. Each prints counts and reason classes only (no names, no page text, no secrets); each destructive one defaults to dry-run and needs `--apply`.
+Module names approved 2026-12-04 (plan OQ-9): `python -m app.services.record_confirmation {status|dry-run|run --limit N}`, `merge_duplicates` and `reindex_chunks` (the earlier `normalize_countries` and `merge_candidates` were dropped on 2026-12-04: decision R-4 leaves nothing to convert and SQL 3 found 0 duplicate candidates). Each prints counts and reason classes only (no names, no page text, no secrets); each destructive one defaults to dry-run and needs `--apply`.

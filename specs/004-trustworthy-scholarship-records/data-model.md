@@ -8,7 +8,7 @@ Written 2026-12-04. One Alembic revision, `down_revision = b4e7a91c3d52` (003's 
 |---|---|
 | Python enum | `models/scholarship.py:43-46` gains `LISTED = "listed"` |
 | Column | `scholarships.verification_status`, `Enum(..., native_enum=False)` (`models/scholarship.py:113-117`), VARCHAR of the longest member name (`CONFLICTING`, 11); the stored value is the member **name**, so `LISTED` (6 characters) |
-| DDL | None expected. The creating migration (`603848a52d5b`, line 66) declares no CHECK. **Read-only SQL 4 (research.md) must confirm the length is at least 11 and that no CHECK constraint mentions the column**; if not, the revision first widens the column or drops the CHECK (design for both outcomes) |
+| DDL | **None.** Read-only SQL 4 on production (2026-12-04): `verification_status` is VARCHAR(11), `lifecycle_status` is VARCHAR(18), and `scholarships` has 0 CHECK constraints. The migration changes data only |
 | Not changed | `models/source.py::VerificationStatus` (the provenance enum, `scholarship_sources.verification_status`) stays as is; `schemas/discovery.py:21` stops importing it (api-delta.md) |
 | Values | `verified`, `listed`, `unverified`, `conflicting`; `verified` is set only by `scholarship_repo.promote_to_verified` |
 
@@ -20,23 +20,24 @@ Written and filled **only by the migration**; it exists so the one non-additive 
 |---|---|---|
 | `scholarship_id` | `uuid` PK, FK `scholarships.id` ON DELETE CASCADE | |
 | `previous_verification_status` | `varchar(11)` NOT NULL | Value before the migration (`VERIFIED`) |
-| `previous_lifecycle_status` | `varchar(32)` NOT NULL | Value before the migration |
+| `previous_lifecycle_status` | `varchar(18)` NOT NULL | Value before the migration (`lifecycle_status` is VARCHAR(18), SQL 4) |
 | `migrated_at` | `timestamptz` NOT NULL DEFAULT `now()` | |
 
 ## Migration data step (NOT additive)
 
 In this order, inside the revision, as the owner:
 
-1. `INSERT INTO verification_reclassification (scholarship_id, previous_verification_status, previous_lifecycle_status) SELECT id, verification_status, lifecycle_status FROM scholarships WHERE verification_status = 'VERIFIED' OR lifecycle_status = 'VERIFIED' ON CONFLICT DO NOTHING`.
-2. `UPDATE scholarships SET verification_status = 'LISTED' WHERE verification_status = 'VERIFIED'`.
-3. `UPDATE scholarships SET lifecycle_status = 'UNVERIFIED' WHERE lifecycle_status = 'VERIFIED'` (a record is lifecycle `verified` only when `verification_status = verified`, `services/lifecycle.py:113-117`; FR-VERIFY-7).
+1. `INSERT INTO verification_reclassification (scholarship_id, previous_verification_status, previous_lifecycle_status) SELECT id, verification_status, lifecycle_status FROM scholarships WHERE verification_status = 'VERIFIED' OR lifecycle_status = 'VERIFIED' ON CONFLICT DO NOTHING` (56 rows on 2026-12-04).
+2. `UPDATE scholarships SET verification_status = 'LISTED' WHERE verification_status = 'VERIFIED'` (56 rows).
+3. `UPDATE scholarships SET lifecycle_status = 'UNVERIFIED' WHERE lifecycle_status = 'VERIFIED'` (the 44 (VERIFIED, VERIFIED) rows; a record is lifecycle `verified` only when `verification_status = verified`, `services/lifecycle.py:113-117`; FR-VERIFY-7). **The 12 (VERIFIED, UPDATED) rows keep lifecycle `updated`**: `updated` records a monitored field change (ADR-0009 decision 4) and does not claim verification, so (LISTED, UPDATED) does not contradict ADR-0013, and no lifecycle rule would repair a reset one.
+4. `INSERT INTO scholarship_fields (scholarship_id, key, value, value_status, confidence, ...) SELECT id, 'country_raw', to_jsonb(country), 'unknown', 'unknown', ... FROM scholarships WHERE country IS NOT NULL` with the reason "meaning not confirmed: pre-004 prompt did not define country", skipped where a `country_raw` row already exists (R-4; 34 rows on 2026-12-04: 57 minus 23 NULL). Runs **before** anything else touches country; `scholarships.country` itself is not changed.
 
 | Property | Statement |
 |---|---|
-| Rows affected | 56 of 57 on 2026-12-04 (live read-only check); the count at migration time is whatever the table holds |
-| Idempotent | Yes: step 1 is `ON CONFLICT DO NOTHING`, steps 2 and 3 select by the old value, so a second run changes nothing |
+| Rows affected | Production on 2026-12-04 (SQL 4): (verification, lifecycle) = (VERIFIED, VERIFIED) 44, (VERIFIED, UPDATED) 12, (UNVERIFIED, NEWLY_DISCOVERED) 1. After: (LISTED, UNVERIFIED) 44, (LISTED, UPDATED) 12, (UNVERIFIED, NEWLY_DISCOVERED) 1. The migration test uses these three pair counts as its fixture and its expected output |
+| Idempotent | Yes: steps 1 and 4 skip existing rows, steps 2 and 3 select by the old value, so a second run changes nothing |
 | `conflicting` rows | Untouched |
-| Rollback | `alembic downgrade -1` sets `verification_status` and `lifecycle_status` back from `verification_reclassification`, then drops it. A record promoted to `verified` after the migration has no row there and is left `verified` (the safe direction) |
+| Rollback | `alembic downgrade -1` sets `verification_status` and `lifecycle_status` back from `verification_reclassification`, deletes the `country_raw` rows the migration wrote (marked by its reason text), then drops the side table. A record promoted to `verified` after the migration has no row there and is left `verified` (the safe direction) |
 | Compatibility | Code from before 004 cannot load a row whose status is `LISTED` (not an enum member). Deploy the migration and the new image back to back; to roll the code back, run the downgrade first (plan, "Migration statement") |
 
 ## New table: `record_confirmation`
@@ -92,15 +93,18 @@ Index: `ix_scholarship_merges_survivor` on `survivor_id`.
 | Column | Written by | Notes |
 |---|---|---|
 | `scholarship_fields.evidence_snippet` (`models/scholarship.py:145`) | confirmation step, `url_match` persist node | Never written before (audit row `scholarship_fields`, B-83) |
-| `scholarship_fields` rows with keys `deadline`, `deadline_state`, `country_raw`, `_possible_duplicate_of`, `closing_evidence` | confirmation step, country normalisation, dedup | Existing generic shape `key / value / value_status / confidence / source_id` |
+| `scholarship_fields` rows with keys `deadline`, `deadline_state`, `countries`, `country_raw`, `country_groups`, `_possible_duplicate_of`, `closing_evidence` | confirmation step, country storage, dedup, the migration (`country_raw` only) | Existing generic shape `key / value / value_status / confidence / source_id` |
 | `scholarships.deadline`, `official_scholarship_url`, `closing_status`, `last_verified_at`, `country` | confirmation step (only after grounding), country normalisation | `official_scholarship_url` is replaced by the found page **only on promotion** (OQ-2) |
-| `scholarships.country` | normalisation | Canonical value is the ISO 3166-1 alpha-2 code; unknown becomes NULL with the raw text in `country_raw` |
+| `scholarships.country` | country storage (R-4) | Host / study country. Set only when exactly one ISO alpha-2 code results from a new value; else NULL. Pre-004 rows keep their value untouched; their meaning is unconfirmed and a verbatim copy is in `country_raw` |
+| `scholarship_fields.countries` | country storage | List of ISO alpha-2 codes; `value_status` `known` only when grounded by the confirmation step, `inferred` from a listing |
+| `scholarship_fields.country_groups` | country storage | Raw group or region names and unrecognised parts; `value_status` `conditional` (groups) or `unknown`; never expanded |
+| `scholarship_fields.country_raw` | the migration (legacy) | Verbatim legacy value, `value_status` `unknown` |
 
 ## No new SQL tables or columns for
 
 - Confirmation settings (`CONFIRM_BATCH` default 10, `CONFIRM_BACKOFF_BASE_MINUTES` 60, `CONFIRM_BACKOFF_CAP_MINUTES` 1440, `EMBED_BATCH_MAX`): settings in `core/config.py`.
-- The country table and the chunk section keyword table: code (`data/reference/countries.py`, `rag/chunk.py`).
-- Candidate-source merging: operates on existing `candidate_sources` rows (`signals.seen_count`, `signals.discovered_from_urls`); no schema change.
+- The country table (ISO alpha-2 with aliases; reusable by feature 005) and the chunk section keyword table: code (`data/reference/countries.py`, `rag/chunk.py`).
+- Candidate sources: no change and no merge command (SQL 3 on 2026-12-04 found 0 duplicate groups; the helper fix prevents new ones).
 
 ## Qdrant (not SQL)
 
@@ -114,7 +118,7 @@ Collection `scholarship_chunks` (single collection, vector size 768 unchanged). 
 | `text`, `retrieved_at` | unchanged | |
 | `ingested_at` | ISO timestamp | New |
 | `section_type` | string | New: `eligibility`, `funding`, `dates`, `application`, `about`, `other` (research R-11) |
-| `degree_level`, `country` | string or null | New: from the stored record; `country` is the ISO alpha-2 code |
+| `degree_level`, `country` | string or null | New: from the stored record; `country` is `scholarships.country` (the single host-country code, or null) |
 
 Points written before 004 lack `generation`, `section_type`, `degree_level`, `country`; `python -m app.services.reindex_chunks` adds them in place (payload only) and deletes older generations of the same page. No re-embedding, so the migration needs no Qdrant downtime.
 
@@ -127,4 +131,5 @@ Points written before 004 lack `generation`, `section_type`, `degree_level`, `co
 | `scholarship_merges` | new table + 1 index | yes |
 | `requirements.evidence_snippet`, `funding_details.evidence_snippet`, `matches.profile_fingerprint`, `monitoring_runs.alerts_dropped` | new columns | yes |
 | `scholarships.verification_status`, `scholarships.lifecycle_status` | data update | **no** (rewrites existing rows; rollback from `verification_reclassification`) |
-| `scholarships.verification_status` column length / CHECK | none expected | only if SQL 4 shows a problem |
+| `scholarship_fields` `country_raw` rows | data insert | no (inserts rows; the migration's downgrade deletes them) |
+| `scholarships.verification_status` column length / CHECK | none | not needed (SQL 4: VARCHAR(11), 0 CHECK constraints) |
