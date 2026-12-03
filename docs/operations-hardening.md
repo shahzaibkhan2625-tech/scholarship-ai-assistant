@@ -647,3 +647,53 @@ GROUP BY 1, 2 ORDER BY 1;
 SELECT lifecycle_status, count(*) FROM scholarships GROUP BY 1 ORDER BY 1;
 ```
 Record the results and the SC-007 observation in §13 after the first week; the decision on `MONITORING_INTERVAL_MINUTES` is yours (T326).
+
+
+## 18. Deploy 004 with the script (decision R-3)
+
+Feature 004 (trustworthy scholarship records). A production deploy is **one command from your Windows machine** instead of about 1.5 hours of manual steps. The script performs the existing section 16 procedure (the same pattern as sections 10, 14 and 15) as ten numbered steps and **changes none of it**. It stops at the **first** failed step, prints FAIL for it and the rollback instructions, and never continues. It makes the same choices the runbook makes: Caddy is removed before the backend, the recreate step has no rebuild, and the volumes are never touched.
+
+Files: `scripts/deploy/deploy.ps1` (your machine) and `scripts/deploy/vm_deploy.sh` (runs on the VM; `deploy.ps1` pipes it to `bash -s` over ssh stdin, the section 16 pattern).
+
+### The command
+
+From the repository root on your machine (PowerShell 7):
+
+```
+./scripts/deploy/deploy.ps1 -SshTarget opc@<public ip> -SiteUrl https://<public ip> -InsecureTls
+```
+
+- **Rehearsal that changes nothing and asks for no secret:** add `-DryRun`. It prints the ten steps and their commands on the VM and runs none of them.
+- The script asks for each secret with a masked prompt **on a line of its own** (so the paste problem in section 12 cannot occur): the owner **direct** database URL (the `-pooler`-free host, section 14), then for the post-deploy check the `scholarship_app` URL, the operator token and the check account e-mail and password. It shows only the **length** of the owner URL. The owner URL goes to the VM on ssh stdin as an `export` line, never in an argument; the VM script gives the migration container the variable **by name** (`-e MIGRATION_DATABASE_URL`) and gives `psql` its connection as `PG*` variables, so no URL is on any command line. Nothing secret is written to a file.
+- `-InsecureTls` sets `SITE_VERIFY_TLS=0` for the check (Caddy `tls internal`, section 4). `-RepoDir` changes the directory on the VM (default `scholarship-ai-assistant`). `-NoPostCheck` skips the post-deploy check (not recommended).
+
+### The ten steps (each prints PASS or FAIL)
+
+| # | Step | Section 16 |
+|---|---|---|
+| 1 | `git fetch`, `git switch main`, `git pull --ff-only`; the branch must be `main`; prints the commit | Pre-flight 1 |
+| 2 | `cp .env .env.pre-004` (mode 600); tag the running image `localhost/scholarship-ai-assistant_backend:pre-004` **before** the build | Pre-flight 2 |
+| 3 | `alembic current` over the owner URL in a throwaway container of the **old** image must print `b4e7a91c3d52` (003's head) | Pre-flight 3 |
+| 4 | `podman-compose ... build backend` (no swap: the running containers are untouched) | Roll-out 1 |
+| 5 | Migrate as the owner: `alembic upgrade head` in a throwaway container of the new image | Roll-out 2 |
+| 6 | `alembic current` must equal `alembic heads` of the new image | Roll-out 2 |
+| 7 | Re-run `backend/scripts/db/create_app_role.sql` (`migration_role=neondb_owner`, `skip_password=1`); the printed flags must be login `t` and every other flag `f`, and `can_create_in_public` `f` | Roll-out 3, section 14 |
+| 8 | Stop and remove Caddy, then the backend, then `podman-compose ... up -d` (no rebuild; never `down -v`) | Roll-out 4, section 10 step 3 |
+| 9 | `curl http://127.0.0.1:8000/health` until it returns ok | Roll-out 4 |
+| 10 | The start-up log must contain `scheduler configuration` and must not contain `owner-level rights` | Roll-out 5 |
+
+After the ten steps `deploy.ps1` runs `backend/scripts/post_deploy_check.py` with your secrets as process environment variables and removes them afterwards. Checks 7 (alert e-mail) and 13 (start-up line) are manual, as in section 16. Record the result in section 13.
+
+**Optional settings.** None are required. Section 16 step 6 and section 17 list the optional 003 settings; 004 adds its own only in a later batch and documents them here when it does.
+
+### The one rollback constraint
+
+The 004 migration changes existing rows (every `verified` record becomes `listed`). **The previous code cannot read a `listed` status.** So to roll back after step 5 has passed, run `alembic downgrade -1` as the owner **first** (it restores the old status values from a side table), and only then restore `.env.pre-004`, retag the previous image and recreate the containers. Steps 5 to 8 therefore run back to back; do not leave the system between the migration and the container recreation.
+
+### When a step fails
+
+The script prints, in this order: the failing step with the last lines of its output (any database URL replaced by `<redacted>`), `STOPPED at step N: no later step was run`, and the rollback instructions (they are written for the step that failed: before step 5 nothing in the database changed and the running containers are untouched, so usually there is nothing to undo). Do not re-run the script from the top after a step 5 or later failure without reading the instructions. Record the failing step and its cause in section 13, and tell the manager.
+
+### How the scripts are tested
+
+`shellcheck`, `bash -n` and a PowerShell parse run in CI, and the tests run the VM script against **stub** commands only: the dry run executes nothing, each of the ten steps failing in turn stops the run with no later command executed, and the script text contains no `down -v`, no rebuild after the build step and no secret on a command line. Nothing in CI touches a VM or a database.

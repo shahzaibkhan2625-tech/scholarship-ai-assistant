@@ -43,6 +43,7 @@ from urllib.parse import urlparse
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.hosts import normalize_host
 from app.core.llm_gate import LlmError, LlmPriorityMissing
 from app.data.repositories import check_state_repo, source_repo
 from app.data.repositories.db import safe_rollback
@@ -373,7 +374,8 @@ def _detect_and_record_candidate_sources(db: Session, url: str, html: str) -> No
     a coverage gap — it's simply a signal that didn't fire this time."""
 
     try:
-        known_domains = {source.domain for source in source_repo.get_active_sources(db)}
+        # 004 FR-SRC-1: registry domains keep `www.`; compare them on the shared normalised host.
+        known_domains = {normalize_host(source.domain) for source in source_repo.get_active_sources(db)}
         for signal in find_candidate_links(html, source_url=url, known_domains=known_domains):
             source_repo.record_or_bump_candidate_source(
                 db,

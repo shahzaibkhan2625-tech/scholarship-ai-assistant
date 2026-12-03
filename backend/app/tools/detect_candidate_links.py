@@ -35,6 +35,8 @@ from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
+from app.core.hosts import is_same_or_subdomain, normalize_host
+
 __all__ = ["CandidateLinkSignal", "MAX_CANDIDATE_LINKS_PER_FETCH", "find_candidate_links"]
 
 MAX_CANDIDATE_LINKS_PER_FETCH = 5
@@ -92,10 +94,8 @@ class CandidateLinkSignal:
 
 
 def _normalize_domain(netloc: str) -> str:
-    host = netloc.lower().split("@")[-1].split(":")[0]
-    if host.startswith("www."):
-        host = host[len("www."):]
-    return host
+    # 004 FR-SRC-1: the one shared host normalisation (lower-case, no user-info/port, one leading `www.` dropped).
+    return normalize_host(netloc)
 
 
 def _matched_keyword(haystacks: list[str]) -> str | None:
@@ -115,12 +115,14 @@ def find_candidate_links(
 ) -> list[CandidateLinkSignal]:
     """Document-order scan of every `<a href>` in `html`; returns at most
     `max_candidates` signals, one per unique unrecognized-and-qualifying
-    domain. `known_domains` must already be normalized the same way this
-    function normalizes (`_normalize_domain`) — the caller owns building
-    that set from the registry."""
+    domain. `known_domains` may be the raw registry domains (which keep
+    `www.`): this function normalizes them the same way as every link host
+    (004 FR-SRC-1); the caller owns building that set from the registry."""
 
     own_domain = _normalize_domain(urlparse(source_url).netloc)
-    normalized_known = {d.lower() for d in known_domains}
+    # 004 FR-SRC-1 (audit P4-DL-2): registry domains keep `www.` (`www.hec.gov.pk`), so the caller's raw set is
+    # normalised here the same way as every link host; before, a link back to a registered `www.` source was proposed.
+    normalized_known = {normalize_host(d) for d in known_domains}
 
     soup = BeautifulSoup(html or "", "html.parser")
 
@@ -141,8 +143,8 @@ def find_candidate_links(
             continue
 
         domain = _normalize_domain(parsed.netloc)
-        if not domain or domain == own_domain:
-            continue
+        if not domain or is_same_or_subdomain(domain, own_domain):
+            continue  # 004 FR-SRC-2: the page's own host or a sub-domain of it is not a different site
         if domain in seen_domains:
             continue
         if domain in normalized_known:

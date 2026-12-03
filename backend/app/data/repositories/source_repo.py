@@ -17,6 +17,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.hosts import normalize_host
 from app.data.repositories import audit_repo
 from app.models.source import (
     CandidateSource,
@@ -569,14 +570,19 @@ def record_or_bump_candidate_source(
     Consequences/Negative): candidates are rare, human-reviewed events, not
     a high-volume table."""
 
-    if get_source_by_domain(db, domain) is not None:
+    # 004 FR-SRC-1 (audit P4-SR-4): one shared host normalisation for every comparison. The detector hands over a
+    # `domain` with `www.` removed; registry domains and stored candidate URLs keep it.
+    host = normalize_host(domain)
+    if db.execute(
+        select(SourceRegistry.id).where(SourceRegistry.domain.in_([host, f"www.{host}"])).limit(1)
+    ).first() is not None:
         return None
 
     now = datetime.now().isoformat()
     existing = [
         candidate
         for candidate in list_candidate_sources(db, status=None)
-        if domain_from_url(candidate.url) == domain
+        if normalize_host(domain_from_url(candidate.url)) == host
     ]
 
     pending_match: CandidateSource | None = None
