@@ -1,7 +1,7 @@
 import uuid
 from enum import StrEnum
 
-from sqlalchemy import Boolean, Enum, ForeignKey, String
+from sqlalchemy import Boolean, Enum, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -36,5 +36,7 @@ class Requirement(Base):
     mandatory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     value_status: Mapped[str] = mapped_column(String, nullable=False)
     confidence: Mapped[str] = mapped_column(String, nullable=False)
+    # 004 FR-VERIFY-9: the grounded verbatim quote (at most 300 characters) the value was found in.
+    evidence_snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     scholarship: Mapped["Scholarship"] = relationship(back_populates="requirements")  # noqa: F821

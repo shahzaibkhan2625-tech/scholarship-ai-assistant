@@ -291,7 +291,11 @@ def _process_owner(
             scholarship_id=scholarship.id,
             match_id=latest.id if latest is not None else None,
             monitoring_run_id=run_id,
-            change_summary={**summary, "scholarship_name": scholarship.name},
+            change_summary={
+                **summary,
+                "scholarship_name": scholarship.name,
+                "verification_status": scholarship.verification_status.value,  # 004: the status is shown (FR-VERIFY-6)
+            },
             channels_requested=requested,
         ),
     )

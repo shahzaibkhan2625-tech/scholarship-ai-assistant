@@ -24,7 +24,10 @@ def match_scholarship(db: Session, user_id: uuid.UUID, profile, scholarship: Sch
         profile, scholarship, hard_outcome_criteria=hard_criteria_names
     )
     missing_information = [item.dimension for item in profile.missing_info]
-    verdict = build_verdict(scholarship.id, hard_outcomes, soft_outcomes, exclusions, missing_information)
+    verdict = build_verdict(
+        scholarship.id, hard_outcomes, soft_outcomes, exclusions, missing_information,
+        record_status=scholarship.verification_status.value,
+    )
 
     match_repo.create(
         db,

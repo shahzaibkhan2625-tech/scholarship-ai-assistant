@@ -17,6 +17,8 @@ from app.models import audit  # noqa: F401  (registers audit_log with Base.metad
 from app.models import llm_budget  # noqa: F401  (registers llm_budget_ledger / llm_budget_state)
 from app.models import check_state  # noqa: F401  (registers source_check_state)
 from app.models import classify_pending  # noqa: F401  (registers classify_pending)
+from app.models import record_confirmation  # noqa: F401  (registers record_confirmation)
+from app.models import merges  # noqa: F401  (registers scholarship_merges, verification_reclassification)
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

@@ -86,6 +86,7 @@ def compute_coverage_summary(
     now: datetime | None = None,
     candidate_sources_pending: int = 0,
     verified_opportunities_count: int = 0,
+    listed_opportunities_count: int = 0,
 ) -> CoverageSummary:
     now = now or datetime.now(timezone.utc)
 
@@ -145,6 +146,7 @@ def compute_coverage_summary(
         sources_failed=sources_failed,
         candidate_sources_pending=candidate_sources_pending,
         verified_opportunities_count=verified_opportunities_count,
+        listed_opportunities_count=listed_opportunities_count,
         last_checked_at=last_checked_at,
         countries_covered=sorted(countries_covered),
         gaps=gaps,
@@ -191,4 +193,5 @@ def get_coverage_summary(db: Session) -> CoverageSummary:
         logs,
         candidate_sources_pending=source_repo.count_pending_candidate_sources(db),
         verified_opportunities_count=scholarship_repo.count_verified_opportunities(db),
+        listed_opportunities_count=scholarship_repo.count_listed_opportunities(db),
     )

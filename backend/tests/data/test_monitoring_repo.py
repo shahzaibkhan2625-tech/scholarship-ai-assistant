@@ -147,8 +147,9 @@ def test_concurrent_create_run_if_none_running_yields_exactly_one_run(db_session
             cleanup.commit()
 
 
-def test_mark_confirmed_by_monitoring_sets_verified_only_for_given_non_conflicting_rows(db_session_factory):
-    """002 US5 G1 / ADR-0009: narrow monitoring confirmation, same shape as mark_seen_verified."""
+def test_mark_confirmed_by_monitoring_sets_listed_only_for_given_unverified_rows(db_session_factory):
+    """002 US5 G1 / ADR-0009, amended by 004 (ADR-0013): a re-sighting sets `listed`, never `verified`; narrow repo path,
+    same shape as mark_seen_verified. (The full 004 cases are in tests/data/test_mark_confirmed_listed.py.)"""
     from app.models.scholarship import VerificationStatus as VS
 
     session = db_session_factory()
@@ -163,11 +164,11 @@ def test_mark_confirmed_by_monitoring_sets_verified_only_for_given_non_conflicti
     session.commit()
 
     changed = scholarship_repo.mark_confirmed_by_monitoring(session, [rows[k].id for k in ("unv", "ver", "con")])
-    assert changed == 1  # only unv actually changed; ver already verified; con is CONFLICTING and untouched
+    assert changed == 1  # only unv actually changed; ver is already verified; con is CONFLICTING and untouched
     assert scholarship_repo.mark_confirmed_by_monitoring(session, []) == 0
     for s in rows.values():
         session.refresh(s)
-    assert rows["unv"].verification_status == VS.VERIFIED
+    assert rows["unv"].verification_status == VS.LISTED
     assert rows["ver"].verification_status == VS.VERIFIED
     assert rows["con"].verification_status == VS.CONFLICTING
     assert rows["not"].verification_status == VS.UNVERIFIED

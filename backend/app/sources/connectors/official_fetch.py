@@ -45,10 +45,11 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.hosts import normalize_host
 from app.core.llm_gate import LlmError, LlmPriorityMissing
-from app.data.repositories import check_state_repo, source_repo
+from app.data.repositories import check_state_repo, scholarship_repo, source_repo
 from app.data.repositories.db import safe_rollback
 from app.data.repositories.source_repo import SourceNotApprovedError
-from app.models.source import FetchStatus, VerificationStatus
+from app.models.scholarship import VerificationStatus  # 004: the scholarship's own status, not the provenance row's
+from app.models.source import FetchStatus
 from app.schemas.extraction_rules import rules_for_source
 from app.schemas.source import SourceFetchLogCreate
 from app.services import cadence, content_fingerprint
@@ -354,9 +355,17 @@ def _noise_fields(state, did_change: bool) -> dict:
 
 
 def _cached_refs(db: Session, source_id: uuid.UUID) -> list[CachedScholarshipRef]:
+    # 004 FR-VERIFY-6: report the SCHOLARSHIP's status (verified / listed / unverified / conflicting). The provenance
+    # row (`scholarship_sources.verification_status`) is only `verified` for an official confirmation and was always
+    # `unverified` here, so a cached discovery result disagreed with the record it named.
+    links = source_repo.get_scholarship_sources_by_source(db, source_id)
+    statuses = scholarship_repo.get_verification_statuses(db, [ss.scholarship_id for ss in links])
     return [
-        CachedScholarshipRef(scholarship_id=ss.scholarship_id, verification_status=ss.verification_status)
-        for ss in source_repo.get_scholarship_sources_by_source(db, source_id)
+        CachedScholarshipRef(
+            scholarship_id=ss.scholarship_id,
+            verification_status=statuses.get(ss.scholarship_id, VerificationStatus.UNVERIFIED),
+        )
+        for ss in links
     ]
 
 

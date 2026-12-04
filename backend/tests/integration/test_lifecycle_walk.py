@@ -82,9 +82,10 @@ def test_u5_test_walk(walk):
     walk.run(days=0)
     assert walk.api_state() == "newly_discovered"
 
-    # verified: a matched, grounded, open re-sighting from the approved source confirms it
+    # a matched, grounded, open re-sighting from the approved source leaves newly_discovered for `unverified`; the
+    # record's status becomes `listed`. It is NOT `verified`: only its own official page can make it that (004)
     walk.run(days=1)
-    assert walk.api_state() == "verified"
+    assert walk.api_state() == "unverified"
 
     # updated: the deadline moved on the official listing
     walk.set_listing(_cand(A, deadline="2032-01-01"), _cand(B, deadline="2031-01-01"))
@@ -125,14 +126,14 @@ def test_fetch_failure_never_closes_or_expires_at_any_step(walk):
     assert walk.api_state() == "source_unavailable"
 
 
-def test_source_unavailable_recovers_to_verified_when_confirmed(walk):
+def test_source_unavailable_recovers_to_unverified_when_re_sighted(walk):
     walk.set_listing(_cand(walk.alpha, deadline="2031-01-01"))
     walk.run(days=0)
     walk.run(days=1)
-    assert walk.api_state() == "verified"
+    assert walk.api_state() == "unverified"  # re-sighted: listed, never verified (004)
     walk.fetcher.failing_hosts.add(walk.source.domain)
     walk.run(days=2)
     assert walk.api_state() == "source_unavailable"
     walk.fetcher.failing_hosts.clear()
     walk.run(days=3)
-    assert walk.api_state() == "verified"
+    assert walk.api_state() == "unverified"  # the source is reachable again; nothing about the record was confirmed

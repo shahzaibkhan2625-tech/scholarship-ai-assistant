@@ -20,7 +20,7 @@ import uuid
 from app.models.application import Application, ReadinessLabel
 from app.models.document import ApplicationDocument, DocumentType
 from app.models.requirement import Requirement, RequirementCategory
-from app.models.scholarship import Scholarship
+from app.models.scholarship import Scholarship, VerificationStatus
 from app.workflows.submit_prep.graph import run_submit_prep
 
 import pytest
@@ -42,6 +42,7 @@ def full_state_scholarship(db_session_factory):
     scholarship = Scholarship(
         name="Planning Flow Test Scholarship",
         official_scholarship_url="https://example.test/planning-flow",
+        verification_status=VerificationStatus.VERIFIED,  # 004: readiness trusts requirements only of a verified record
     )
     session.add(scholarship)
     session.commit()

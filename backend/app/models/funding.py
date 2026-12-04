@@ -26,5 +26,7 @@ class FundingDetails(Base):
     dependent_policy: Mapped[str | None] = mapped_column(Text, nullable=True)
     value_status: Mapped[str] = mapped_column(String, nullable=False)
     confidence: Mapped[str] = mapped_column(String, nullable=False)
+    # 004 FR-VERIFY-9: the grounded verbatim quote (at most 300 characters).
+    evidence_snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     scholarship: Mapped["Scholarship"] = relationship(back_populates="funding_details")  # noqa: F821

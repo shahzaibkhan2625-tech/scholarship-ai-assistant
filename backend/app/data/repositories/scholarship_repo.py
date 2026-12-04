@@ -89,21 +89,31 @@ def mark_seen_verified(db: Session, scholarship_ids: Iterable[uuid.UUID], now: d
 
 
 def mark_confirmed_by_monitoring(db: Session, scholarship_ids: Iterable[uuid.UUID]) -> int:
-    """002 US5 G1 / ADR-0009: a matched, grounded, open listing item from an approved
-    registry source confirms the record against its official source. Sets
-    `verification_status = VERIFIED` for the given ids, never touching CONFLICTING rows
-    (a disagreement needs resolution, not a re-sighting). Returns rows actually changed."""
+    """002 US5 G1 / ADR-0009 as amended by 004 (ADR-0013 decision 5, ADR-0017): a matched, grounded, open
+    listing item from an approved registry source is a re-sighting, not a confirmation against the record's own page.
+    Sets `verification_status = LISTED` ("named on an approved registry listing; details not confirmed") for the given
+    ids, only where it is currently UNVERIFIED: never `verified` (that is `promote_to_verified`, in the confirmation
+    step), never touching CONFLICTING, LISTED or VERIFIED rows. Returns rows actually changed."""
     ids = list(scholarship_ids)
     if not ids:
         return 0
     result = db.execute(
         update(Scholarship)
         .where(Scholarship.id.in_(ids), Scholarship.verification_status == VerificationStatus.UNVERIFIED)
-        .values(verification_status=VerificationStatus.VERIFIED)
+        .values(verification_status=VerificationStatus.LISTED)
         .execution_options(synchronize_session="fetch")
     )
     db.commit()
     return result.rowcount or 0
+
+
+def get_verification_statuses(db: Session, scholarship_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, VerificationStatus]:
+    """`{id: verification_status}` for the given scholarships (one query). Unknown ids are absent."""
+    ids = list(set(scholarship_ids))
+    if not ids:
+        return {}
+    rows = db.execute(select(Scholarship.id, Scholarship.verification_status).where(Scholarship.id.in_(ids))).all()
+    return {row[0]: row[1] for row in rows}
 
 
 def count_verified_opportunities(db: Session) -> int:
@@ -113,6 +123,19 @@ def count_verified_opportunities(db: Session) -> int:
         .select_from(Scholarship)
         .where(
             Scholarship.verification_status == VerificationStatus.VERIFIED,
+            Scholarship.lifecycle_status.not_in([LifecycleStatus.CLOSED, LifecycleStatus.EXPIRED]),
+        )
+    )
+    return db.execute(stmt).scalar_one()
+
+
+def count_listed_opportunities(db: Session) -> int:
+    """`verification_status == listed`, excluding closed/expired records (004; counted apart from verified, never summed with it)."""
+    stmt = (
+        select(func.count())
+        .select_from(Scholarship)
+        .where(
+            Scholarship.verification_status == VerificationStatus.LISTED,
             Scholarship.lifecycle_status.not_in([LifecycleStatus.CLOSED, LifecycleStatus.EXPIRED]),
         )
     )

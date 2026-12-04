@@ -43,12 +43,12 @@ def test_malformed_id_is_422(authed_user):
     assert response.status_code == 422
 
 
-def test_returns_exactly_the_minimal_schema_with_one_lifecycle_value(authed_user, session):
+def test_returns_the_003_schema_plus_the_optional_004_fields_with_one_lifecycle_value(authed_user, session):
     row = _make(session, deadline=date(2030, 1, 2))
     response = authed_user["client"].get(f"/scholarships/{row.id}", headers=authed_user["headers"])
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == _KEYS
+    assert _KEYS <= set(body)  # 004 adds optional fields (tests/api/test_scholarship_view_004.py); none was removed
     assert body["id"] == str(row.id) and body["name"] == row.name
     assert body["lifecycle_status"] == "stale" and body["verification_status"] == "verified"
     assert body["deadline"] == "2030-01-02" and body["last_verified_at"] is None

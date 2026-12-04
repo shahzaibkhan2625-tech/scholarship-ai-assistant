@@ -32,6 +32,7 @@ from app.models.application import Application, ReadinessLabel
 from app.models.document import DocumentType, GeneratedDocumentType
 from app.models.profile import TestScore
 from app.models.requirement import Requirement, RequirementCategory
+from app.models.scholarship import VerificationStatus
 
 __all__ = [
     "MaterialClass",
@@ -229,6 +230,9 @@ def compute_checklist_for_application(
     already computed, rather than re-implementing satisfaction logic here."""
     scholarship = scholarship_repo.get_by_id(db, application.scholarship_id)
     requirements: list[Requirement] = scholarship.requirements if scholarship is not None else []
+    # 004 FR-VERIFY-6 (audit RD-02): a requirement of a record that is not `verified` is never trusted as verified,
+    # whatever confidence is stored on it (the extraction model labelled its own output, audit T-07).
+    record_verified = scholarship is not None and scholarship.verification_status == VerificationStatus.VERIFIED
 
     documents = document_repo.list_application_documents_for_application(db, user_id, application.id)
     generated_documents = document_repo.list_generated_documents_for_application(db, user_id, application.id)
@@ -256,7 +260,7 @@ def compute_checklist_for_application(
         label = resolve_readiness_label(
             ReadinessInput(
                 value_status=requirement.value_status,
-                confidence=requirement.confidence,
+                confidence=requirement.confidence if record_verified else "unverified",
                 material=material,
                 material_class=material_class,
                 has_satisfying_document=has_satisfying_document,

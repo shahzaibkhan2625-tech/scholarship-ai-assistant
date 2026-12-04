@@ -24,9 +24,10 @@ import yaml
 
 from app.main import app
 
-# 003 T276: the live-drift contract is 003's copy of the 002 contract plus the 503 of the LLM routes;
-# the 002 yaml stays untouched as the historical record.
-CONTRACT_PATH = Path(__file__).resolve().parents[3] / "specs" / "003-quota-governance" / "contracts" / "openapi.yaml"
+# 003 T276 / 004 T517: the live-drift contract is 004's copy of 003's copy of the 002 contract (003 added the 503 of the
+# LLM routes, 004 adds `listed` and the optional record-status fields); the 002 and 003 yaml files stay untouched as
+# the historical record.
+CONTRACT_PATH = Path(__file__).resolve().parents[3] / "specs" / "004-trustworthy-scholarship-records" / "contracts" / "openapi.yaml"
 API_DIR = Path(__file__).resolve().parents[2] / "app" / "api"
 
 # contract schema name -> live (FastAPI model) name; absent means identical.

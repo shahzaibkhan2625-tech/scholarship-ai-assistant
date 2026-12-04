@@ -14,7 +14,7 @@ import pytest
 from app.data.repositories import application_repo
 from app.models.application import Application, ReadinessLabel
 from app.models.requirement import Requirement, RequirementCategory
-from app.models.scholarship import Scholarship
+from app.models.scholarship import Scholarship, VerificationStatus
 from app.models.user import User
 from app.workflows.app_plan.graph import run_app_plan
 
@@ -37,6 +37,7 @@ def app_plan_fixture(db_session_factory):
     scholarship = Scholarship(
         name="App Plan Test Scholarship",
         official_scholarship_url="https://example.test/app-plan",
+        verification_status=VerificationStatus.VERIFIED,  # 004: readiness trusts requirements only of a verified record
     )
     session.add(scholarship)
     session.commit()

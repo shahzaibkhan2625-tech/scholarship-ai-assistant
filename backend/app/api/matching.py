@@ -38,6 +38,8 @@ def list_matches(
     db: Session = Depends(get_db),
 ) -> list[MatchVerdict]:
     rows = match_repo.list_for_user(db, current_user.id)
+    # 004: each verdict carries the CURRENT status of its record (a stored match row predates later confirmation)
+    statuses = scholarship_repo.get_verification_statuses(db, [row.scholarship_id for row in rows])
     verdicts = [
         MatchVerdict(
             scholarship_id=row.scholarship_id,
@@ -53,6 +55,7 @@ def list_matches(
             required_documents=row.required_documents,
             remaining_actions=row.remaining_actions,
             evidence=row.evidence,
+            record_status=statuses[row.scholarship_id].value if row.scholarship_id in statuses else None,
         )
         for row in rows
     ]

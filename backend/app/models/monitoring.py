@@ -49,3 +49,5 @@ class MonitoringRun(Base):
     # 003 (FR-OBS-3): checks skipped as unchanged / deferred for budget or pause.
     sources_skipped: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     sources_deferred: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # 004 AL-13: owner x event pairs not alerted because the re-match cap was hit.
+    alerts_dropped: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

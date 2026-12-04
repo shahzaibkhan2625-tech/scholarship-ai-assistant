@@ -146,7 +146,10 @@ def _matching_node(state: UrlMatchState) -> dict:
         state["profile"], state["scholarship"], hard_outcome_criteria=hard_criteria_names
     )
     missing_information = [item.dimension for item in state["profile"].missing_info]
-    verdict = build_verdict(state["scholarship"].id, state["hard_outcomes"], soft_outcomes, exclusions, missing_information)
+    verdict = build_verdict(
+        state["scholarship"].id, state["hard_outcomes"], soft_outcomes, exclusions, missing_information,
+        record_status=state["scholarship"].verification_status.value,
+    )
     return {"verdict": verdict}
 
 

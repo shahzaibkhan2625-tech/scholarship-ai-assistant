@@ -15,7 +15,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.models.source import VerificationStatus
+from app.models.scholarship import VerificationStatus
 from app.sources.connectors.official_fetch import fetch_and_extract_listing
 
 __all__ = ["CachedScholarshipRefOutput", "ListingFetchOutput", "listing_fetch_tool"]

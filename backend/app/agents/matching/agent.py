@@ -142,11 +142,16 @@ def build_verdict(
     soft_outcomes: list[CriterionOutcome],
     exclusions_triggered: list[str],
     missing_information: list[str],
+    record_status: str | None = None,
 ) -> MatchVerdict:
     """Deterministic assembly. `hard_outcomes` is read-only input from the
     hard_constraints service and is echoed verbatim — this function never
     recomputes or overrides it. match_strength/eligibility_verdict are
-    computed by fixed rules, not chosen by the LLM."""
+    computed by fixed rules, not chosen by the LLM.
+
+    `record_status` (004, ADR-0013 decision 3) is the verification status of the record the verdict is about. It is
+    information only: when the record is not `verified`, every criterion decided from a stored field of that record
+    is added to `unverified_criteria`; no outcome, strength or verdict changes (constitution Principle II)."""
     hard_failed = any(o.result == CriterionResult.FAIL for o in hard_outcomes)
     strength = _derive_match_strength(hard_failed, soft_outcomes)
     verdict = _derive_eligibility_verdict(hard_outcomes, strength)
@@ -154,6 +159,9 @@ def build_verdict(
     matched = [o.criterion for o in [*hard_outcomes, *soft_outcomes] if o.result in (CriterionResult.PASS, CriterionResult.MET)]
     failed = [o.criterion for o in [*hard_outcomes, *soft_outcomes] if o.result in (CriterionResult.FAIL, CriterionResult.UNMET)]
     unverified = [o.criterion for o in [*hard_outcomes, *soft_outcomes] if o.result == CriterionResult.UNKNOWN]
+    if record_status is not None and record_status != "verified":
+        decided = [o.criterion for o in [*hard_outcomes, *soft_outcomes] if o.result != CriterionResult.UNKNOWN]
+        unverified = list(dict.fromkeys([*unverified, *decided]))
 
     return MatchVerdict(
         scholarship_id=scholarship_id,
@@ -169,4 +177,5 @@ def build_verdict(
         required_documents=[],
         remaining_actions=[],
         evidence=[o.evidence for o in [*hard_outcomes, *soft_outcomes] if o.evidence],
+        record_status=record_status,
     )

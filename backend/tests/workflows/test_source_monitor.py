@@ -391,9 +391,10 @@ def test_failed_fetch_keeps_source_active_marks_unavailable_and_recovers_next_ru
     env.fetcher.failing_hosts.clear()  # retried on the next run regardless of the last outcome
     env.run()
     env.session.refresh(scholarship)
-    # US5 (ADR-0009): the successful re-sighting of an approved source's open listing confirms the record.
-    assert scholarship.lifecycle_status == LifecycleStatus.VERIFIED
-    assert scholarship.verification_status == VerificationStatus.VERIFIED
+    # US5 (ADR-0009, amended by 004): the successful re-sighting of an approved source's open listing makes the record
+    # `listed`; it recovers to lifecycle `unverified`, not `verified` (only its own official page can verify it).
+    assert scholarship.lifecycle_status == LifecycleStatus.UNVERIFIED
+    assert scholarship.verification_status == VerificationStatus.LISTED
 
 
 def test_empty_extraction_fails_the_source_run_but_touches_no_records_and_keeps_source_active(env):
@@ -707,13 +708,13 @@ def test_default_clock_is_unchanged_when_no_seam_is_passed():
     assert inspect.signature(run_source_monitor).parameters["now"].default is None
 
 
-def test_newly_discovered_record_exits_on_a_matched_open_resighting_and_is_confirmed(env):
+def test_newly_discovered_record_exits_on_a_matched_open_resighting_and_becomes_listed(env):
     source, scholarship = _seed_one(env)
     assert scholarship.lifecycle_status == LifecycleStatus.NEWLY_DISCOVERED
     env.run()
     env.session.refresh(scholarship)
-    assert scholarship.verification_status == VerificationStatus.VERIFIED
-    assert scholarship.lifecycle_status == LifecycleStatus.VERIFIED
+    assert scholarship.verification_status == VerificationStatus.LISTED  # 004: a re-sighting is not a confirmation
+    assert scholarship.lifecycle_status == LifecycleStatus.UNVERIFIED
 
 
 def test_conflicting_record_is_never_confirmed_by_monitoring(env):

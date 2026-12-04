@@ -16,7 +16,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from app.models.source import VerificationStatus
+# 004: the SCHOLARSHIP's status (verified / listed / unverified / conflicting). This schema used the provenance enum of
+# `scholarship_sources` while every value came from the scholarship, so `listed` would have failed validation.
+from app.models.scholarship import VerificationStatus
 
 __all__ = ["CoverageSummary", "DiscoveryResultItem", "DiscoveryResult"]
 
@@ -36,6 +38,8 @@ class CoverageSummary(BaseModel):
     candidate_sources_pending: int = 0
     # 002 US4: verification_status == verified, excluding closed/expired lifecycle states.
     verified_opportunities_count: int = 0
+    # 004 (ADR-0013 decision 3): `listed` records, counted apart from the verified ones and never merged with them.
+    listed_opportunities_count: int = 0
     # source_id (str) -> ISO timestamp of that source's most recent fetch attempt.
     last_checked_at: dict[str, datetime] = {}
     # Human-readable "<country> / <source_type>: <reason>" entries — every

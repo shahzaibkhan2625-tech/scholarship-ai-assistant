@@ -25,7 +25,21 @@ def _unknown_answer() -> QaAnswer:
     return QaAnswer(answer_text=_COULD_NOT_CONFIRM, confidence=Confidence.UNKNOWN)
 
 
-def answer_question(question: str, scholarship_id: str, top_k: int = 5) -> QaAnswer:
+def answer_question(
+    question: str, scholarship_id: str, top_k: int = 5, record_status: str | None = None
+) -> QaAnswer:
+    """`record_status` is the verification status of the record the question is about (004, ADR-0013 decision 3). A
+    fact from a record that is not `verified` is never labelled Verified: the label is capped at Inferred (nothing
+    grounded is still Unknown). None means the record is unknown here and nothing is capped (unchanged behaviour)."""
+    answer = _grounded_answer(question, scholarship_id, top_k)
+    if record_status is None:
+        return answer
+    if record_status != "verified" and answer.confidence == Confidence.VERIFIED:
+        answer = answer.model_copy(update={"confidence": Confidence.INFERRED})
+    return answer.model_copy(update={"record_status": record_status})
+
+
+def _grounded_answer(question: str, scholarship_id: str, top_k: int) -> QaAnswer:
     chunks = retrieve(question, scholarship_id, top_k=top_k)
     if not chunks:
         return _unknown_answer()

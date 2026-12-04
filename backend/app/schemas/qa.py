@@ -20,3 +20,5 @@ class QaAnswer(BaseModel):
     source_id: uuid.UUID | None = None
     last_verified_at: datetime | None = None
     evidence_snippet: str | None = None
+    # 004 (ADR-0013 decision 3): the status of the record the answer is about; None when the record is unknown.
+    record_status: str | None = None

@@ -62,6 +62,9 @@ class MatchVerdict(BaseModel):
     required_documents: list[str] = []
     remaining_actions: list[str] = []
     evidence: list[str] = []
+    # 004 (ADR-0013 decision 3): the status of the record the verdict is about. Information only: it never changes
+    # the verdict (constitution Principle II).
+    record_status: str | None = None
 
     @model_validator(mode="after")
     def _hard_constraint_failure_forces_not(self) -> "MatchVerdict":

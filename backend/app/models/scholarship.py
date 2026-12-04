@@ -42,6 +42,8 @@ class LifecycleStatus(StrEnum):
 
 class VerificationStatus(StrEnum):
     VERIFIED = "verified"
+    # 004 (ADR-0013): named on an approved registry listing page; details not confirmed. Never produces `verified`.
+    LISTED = "listed"
     UNVERIFIED = "unverified"
     CONFLICTING = "conflicting"
 
