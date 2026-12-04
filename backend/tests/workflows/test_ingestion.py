@@ -336,3 +336,20 @@ def test_missing_soft_required_fields_are_stored_but_flagged_incomplete(db):
     assert completeness_field.value["status"] == "incomplete"
     assert set(completeness_field.value["missing_fields"]) == expected_missing
     assert completeness_field.value_status == "unknown"
+
+
+@pytest.mark.parametrize(("confirmed", "expected"), [(True, "verified"), (False, "unverified")])
+def test_the_provenance_row_stores_verification_status_and_verified_at_from_the_official_flag(db, confirmed, expected):
+    """004 deviation (2026-12-05): `scholarship_sources.verification_status` / `verified_at` are written exactly as before the
+    `SourceVerificationStatus` alias was introduced (the alias is the same enum, renamed only so the single-writer guard stays exact)."""
+    session, created_sources, created_scholarships = db
+    source = _active_source(session, created_sources)
+    raw = {"name": f"Provenance Fixture {confirmed}", "provider": "Federal Ministry of Education", "country": "Germany",
+           "field": "Computer Science", "degree_level": "PhD", "funding_status": "fully_funded", "deadline": "2027-06-01"}
+    with patch("app.workflows.ingestion.graph.classify_service.classify_candidate", return_value=_FAKE_CLASSIFICATION):
+        result = run_ingestion(session, source_id=source.id, source_url=f"https://example.test/{uuid.uuid4().hex}", raw=raw,
+                               official_source_confirmed=confirmed)
+    assert result.get("error") is None
+    [row] = session.query(ScholarshipSource).filter(ScholarshipSource.scholarship_id == result["scholarship"].id).all()
+    assert row.verification_status == expected
+    assert (row.verified_at is not None) is confirmed

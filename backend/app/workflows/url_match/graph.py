@@ -23,6 +23,7 @@ from app.models.requirement import Requirement, RequirementCategory
 from app.models.scholarship import DegreeLevel, FundingStatus, Scholarship, VerificationStatus
 from app.rag.embed import ingest_html_page
 from app.rag.loaders import load_html
+from app.services.fact_grounding import ground_facts
 from app.schemas.match import FetchFailure, UrlMatchResult
 from app.services.hard_constraints import evaluate_hard_constraints
 from app.tools.extract_requirements import ExtractedScholarshipData, extract_requirements_from_page
@@ -37,6 +38,7 @@ class UrlMatchState(TypedDict, total=False):
     profile: Any
     db: Any
     fetch_html: str | None
+    page_text: str | None
     extracted: ExtractedScholarshipData | None
     scholarship: Scholarship | None
     hard_outcomes: list
@@ -78,7 +80,7 @@ def _extract_node(state: UrlMatchState) -> dict:
         return {}
     page_text = load_html(state["fetch_html"], source_url=state["url"], scholarship_id="").text
     extracted = extract_requirements_from_page(page_text, source_url=state["url"])
-    return {"extracted": extracted}
+    return {"extracted": extracted, "page_text": page_text}
 
 
 def _persist_scholarship_node(state: UrlMatchState) -> dict:
@@ -90,6 +92,10 @@ def _persist_scholarship_node(state: UrlMatchState) -> dict:
         return {"scholarship": existing}
 
     extracted = state["extracted"]
+    # 004 FR-VERIFY-8, FR-VERIFY-9 (audit T-07): the model labelled its own output `known` / `verified` and nothing checked
+    # it against the page. Each fact's label is now set by the deterministic grounding check against the page text the
+    # extractor saw: `verified` only when its quote is re-found there, else `inferred`; `unknown` when there is no quote.
+    grounded = ground_facts(state.get("page_text") or "", extracted)
     scholarship = Scholarship(
         name=extracted.name,
         provider=extracted.provider,
@@ -102,20 +108,24 @@ def _persist_scholarship_node(state: UrlMatchState) -> dict:
         deadline=_parse_date(extracted.deadline),
         verification_status=VerificationStatus.UNVERIFIED,
     )
-    for req in extracted.requirements:
+    for req, fact in zip(extracted.requirements, grounded.requirements):
         scholarship.requirements.append(
             Requirement(
                 category=_coerce_enum(RequirementCategory, req.category, default=RequirementCategory.OTHER),
                 key=req.key,
                 value=req.value,
                 mandatory=req.mandatory,
-                value_status=req.value_status,
-                confidence=req.confidence,
+                value_status=fact.value_status,
+                confidence=fact.confidence,
+                evidence_snippet=fact.snippet,
             )
         )
     if extracted.funding_details is not None:
         fd = extracted.funding_details
-        scholarship.funding_details = FundingDetails(**fd.model_dump())
+        funding = FundingDetails(**fd.model_dump(exclude={"evidence", "value_status", "confidence"}), value_status="unknown", confidence="inferred")
+        if grounded.funding is not None:
+            funding.value_status, funding.confidence, funding.evidence_snippet = "known", "verified", grounded.funding.snippet
+        scholarship.funding_details = funding
 
     scholarship = scholarship_repo.create(db, scholarship)
     return {"scholarship": scholarship}

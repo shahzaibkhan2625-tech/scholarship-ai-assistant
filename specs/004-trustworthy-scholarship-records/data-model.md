@@ -47,13 +47,13 @@ Per-record state of the official-page confirmation step. Its own table, not colu
 | Column | Type | Notes |
 |---|---|---|
 | `scholarship_id` | `uuid` PK, FK `scholarships.id` ON DELETE CASCADE | One row per record, created lazily the first time the step reaches a `listed` record |
-| `state` | `varchar(16)` NOT NULL DEFAULT `pending` | `pending`, `not_found`, `fetch_failed`, `deferred`, `extracted`, `not_qualified`, `promoted` |
+| `state` | `varchar(16)` NOT NULL DEFAULT `pending` | `pending`, `not_found`, `fetch_failed`, `deferred`, `extracted`, `not_qualified`, `promoted`. `deferred` (11 characters) is used for a gate refusal **and, as built (2026-12-05), for a provider quota, outage or unparseable reply** (it retries, like `not_found`, `fetch_failed` and `not_qualified`) |
 | `official_page_url` | `text` NULL | The record's own page when one was found (plan, "How the confirmation step finds each record's own official page"); never a homepage guess |
 | `link_reason` | `varchar(24)` NULL | When not found: `no_detail_link`, `ambiguous_link`, `off_domain_link`, `outside_prefix` |
 | `attempts` | `integer` NOT NULL DEFAULT 0 | Counted for extraction attempts that reached the provider, not for gate refusals |
 | `backoff_level` | `integer` NOT NULL DEFAULT 0 | Input to `cadence.backoff_minutes` (`services/cadence.py:82-86`) |
 | `next_attempt_at` | `timestamptz` NULL | Selection is `next_attempt_at IS NULL OR <= now`, oldest first |
-| `last_reason` | `varchar(32)` NULL | A reason class (`page_truncated`, `no_deadline`, `no_eligibility`, `provider_quota`, `provider_error`, `provider_parse`, `fetch_error`, `gate_deferred`), never page or provider text (003 FR-ERR-4) |
+| `last_reason` | `varchar(32)` NULL | A reason class (`page_truncated`, `no_deadline`, `no_eligibility`, `provider_quota`, `provider_error`, `provider_parse`, `fetch_error`, `gate_deferred`, plus two added 2026-12-05: `record_conflicting` (18 characters; a record already `conflicting` is never promoted) and `no_official_page` (16 characters; promotion was refused because the record has no stored official page), all within `varchar(32)`), never page or provider text (003 FR-ERR-4) |
 | `last_attempt_at` | `timestamptz` NULL | |
 | `page_fingerprint` | `varchar(64)` NULL | `content_fingerprint` of the fetched page (003 service), so an unchanged page is not re-extracted |
 | `truncated` | `boolean` NOT NULL DEFAULT false | Page text longer than the model input limit; blocks promotion (P4-EL-3) |

@@ -523,7 +523,7 @@ components:
         evidence:
           type: array
           items: { type: object, additionalProperties: true }
-          description: "004 FR-VERIFY-9 - grounded evidence snippets; empty until the record is confirmed"
+          description: "004 FR-VERIFY-9 - grounded evidence entries {fact, value_status, snippet, source_url}; fact is deadline, deadline_state, requirement:<key> or funding; snippet is a verbatim quote of the record own page, at most 300 characters; empty until the record is confirmed"
         countries: { type: array, items: { type: string }, description: "004 R-4 - host-country ISO alpha-2 codes" }
         country_groups: { type: array, items: { type: string }, description: "004 R-4 - raw group or region names, never expanded" }
         country_raw: { type: string, nullable: true, description: "004 R-4 - verbatim pre-004 country value, meaning unconfirmed" }

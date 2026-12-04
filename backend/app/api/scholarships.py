@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.data.repositories import scholarship_repo
 from app.data.repositories.db import get_db
+from app.models.record_confirmation import RecordConfirmation
 from app.models.user import User
 from app.schemas.scholarship import ScholarshipLifecycleView
 
@@ -30,4 +31,14 @@ def get_scholarship(
     scholarship = scholarship_repo.get_by_id(db, scholarship_id)
     if scholarship is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scholarship not found")
-    return ScholarshipLifecycleView.model_validate(scholarship)
+    view = ScholarshipLifecycleView.model_validate(scholarship)
+    # 004 (contracts/api-delta.md section 2): the deadline state, the record's own page and the grounded evidence.
+    confirmation = db.get(RecordConfirmation, scholarship.id)
+    return view.model_copy(
+        update={
+            "deadline_state": scholarship_repo.deadline_state(db, scholarship),
+            "official_page_url": confirmation.official_page_url if confirmation is not None else None,
+            "confirmed_at": confirmation.confirmed_at if confirmation is not None else None,
+            "evidence": scholarship_repo.evidence_entries(db, scholarship),
+        }
+    )

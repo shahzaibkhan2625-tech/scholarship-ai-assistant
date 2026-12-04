@@ -22,6 +22,11 @@ Respond with ONLY a JSON object (no markdown, no commentary) matching exactly th
                     "tuition_only", "stipend_only", "other_combination", "unknown",
   "official_application_url": string or null,
   "deadline": an ISO date string (YYYY-MM-DD) or null,
+  "deadline_kind": "date" when the page states a date, "rolling" when it says applications are accepted
+                   continuously or all year, "not_applicable" when it says there is no deadline, otherwise null,
+  "deadline_evidence": the sentence of the page that states the deadline (or that applications are rolling or have
+                       no deadline), copied word for word, or null,
+  "closing_evidence": the sentence of the page that says applications are closed, copied word for word, or null,
   "requirements": [
     {
       "category": one of "eligibility", "academic", "gpa", "language", "test", "age",
@@ -29,6 +34,7 @@ Respond with ONLY a JSON object (no markdown, no commentary) matching exactly th
       "key": string,
       "value": the requirement's value (string, number, or null),
       "mandatory": boolean,
+      "evidence": the sentence or phrase of the page that states this requirement, copied word for word, or null,
       "value_status": one of "known", "unknown", "not_applicable", "conditional", "conflicting",
       "confidence": one of "verified", "inferred", "unknown"
     }
@@ -41,12 +47,15 @@ Respond with ONLY a JSON object (no markdown, no commentary) matching exactly th
     "health_insurance": string or null,
     "visa_support": string or null,
     "spouse_allowed": boolean or null,
+    "evidence": the sentence of the page that states the funding, copied word for word, or null,
     "value_status": one of "known", "unknown", "not_applicable", "conditional", "conflicting",
     "confidence": one of "verified", "inferred", "unknown"
   }
 }
 If the page text does not state a field, use null and value_status "unknown" — never invent a
-value. "value_status" MUST be "known" only when the page text explicitly states that value."""
+value. "value_status" MUST be "known" only when the page text explicitly states that value.
+Every "evidence" value MUST be a verbatim quote: characters copied exactly from the page text, never reworded,
+shortened with your own words, translated or combined from different places. Use null when you cannot quote it."""
 
 
 class ExtractedRequirement(BaseModel):
@@ -56,6 +65,8 @@ class ExtractedRequirement(BaseModel):
     mandatory: bool = True
     value_status: str = "unknown"
     confidence: str = "unknown"
+    # 004 FR-VERIFY-9: a verbatim quote the fact is grounded against (optional: an old-shaped reply has none).
+    evidence: str | None = None
 
 
 class ExtractedFundingDetails(BaseModel):
@@ -71,6 +82,7 @@ class ExtractedFundingDetails(BaseModel):
     dependent_policy: str | None = None
     value_status: str = "unknown"
     confidence: str = "unknown"
+    evidence: str | None = None
 
 
 class ExtractedScholarshipData(BaseModel):
@@ -82,6 +94,11 @@ class ExtractedScholarshipData(BaseModel):
     funding_status: str = "unknown"
     official_application_url: str | None = None
     deadline: str | None = None
+    # 004 FR-VERIFY-1/9: all optional. `deadline_kind` date | rolling | not_applicable; the evidence fields are verbatim
+    # quotes that `services/fact_grounding.py` re-finds in the page before anything becomes a known fact.
+    deadline_kind: str | None = None
+    deadline_evidence: str | None = None
+    closing_evidence: str | None = None
     requirements: list[ExtractedRequirement] = Field(default_factory=list)
     funding_details: ExtractedFundingDetails | None = None
 

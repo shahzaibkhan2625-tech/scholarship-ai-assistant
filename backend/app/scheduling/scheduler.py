@@ -42,6 +42,7 @@ def _run_scheduled_monitor() -> None:
             logger.exception("scheduled source monitoring run failed")
             safe_rollback(session)
         _drain_classify_queue(session)
+        _drain_record_confirmation(session)
 
 
 def _monitoring_tick(session) -> None:
@@ -75,6 +76,35 @@ def _drain_classify_queue(session) -> None:
     except Exception:  # noqa: BLE001 - a failed drain retries on the next tick
         logger.exception("classify queue drain failed")
         safe_rollback(session)
+
+
+def _drain_record_confirmation(session) -> None:
+    """004 FR-VERIFY-3: after the classify drain, the official-page confirmation step gets its turn under the `backfill`
+    class. It runs even when the monitor run failed, does no network or provider work when nothing is due (and then logs
+    nothing), logs counts only, and never raises: a failed step is rolled back and retried on the next tick."""
+    from app.services import record_confirmation
+
+    try:
+        result = record_confirmation.drain_record_confirmation(session)
+    except Exception:  # noqa: BLE001 - a failed step retries on the next tick and never kills the scheduler thread
+        logger.exception("record confirmation step failed")
+        safe_rollback(session)
+        return
+    if result.considered:
+        logger.info(
+            "record confirmation",
+            extra={
+                "considered": result.considered,
+                "promoted": result.promoted,
+                "not_qualified": result.not_qualified,
+                "not_found": result.not_found,
+                "fetch_failed": result.fetch_failed,
+                "deferred": result.deferred,
+                "provider_failed": result.provider_failed,
+                "errors": result.errors,
+                "stopped": result.stopped,
+            },
+        )
 
 
 def _run_scheduled_retention() -> None:

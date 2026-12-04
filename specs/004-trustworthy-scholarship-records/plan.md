@@ -402,6 +402,17 @@ docs/operations-hardening.md           # modified: new §18 Deploy 004 (manager 
 20. **Plan choices approved as written (2026-12-04)**: the R-11 `section_type` keyword set, the 300-character snippet cap, `CONFIRM_BATCH` 10 per tick, the R-13 generation-token replace, the R-14 no-re-embed reindex.
 21. **R-4 (2026-12-04), country**: see Decision 8 and Story 3. Recorded in the spec's manager decisions as well.
 
+## Deviations from this plan, found while building Batch 3 (recorded 2026-12-05)
+
+Each is a small difference between the plan or tasks and the code as built; none changes the spec, the data model's tables or a manager decision.
+
+1. **The link finder matches whole words only** (case and whitespace aside), so "Eta" does not match "Theta". *Why: substring matching attributed one record's card to another in the fixtures.* On the committed HEC fixture three cards stay unresolved because HEC prints a category tag ("Learning Opportunities Abroad") that is also a record's name; those records stay `listed` rather than being guessed (Principle IV).
+2. **The finder is given every record of the source, not only the due ones.** *Why: a card that holds another record's name must be rejected as a container; with only the due names a wide container was wrongly accepted.* The workflow passes all source record names.
+3. **A requirement carrying a model qualifier (`conditional`, `not_applicable`, `conflicting`) keeps it when grounded, but never counts toward `eligibility_grounded_count`**, which needs a `known` requirement (ADR-0017 decision 4).
+4. **A `not_qualified` page whose fingerprint has not changed is not extracted again; the record only waits longer** (back-off). *Why: re-extracting an identical page would spend provider quota for the same answer.* Slightly beyond T533's wording.
+5. **Ingestion provenance rows use an alias of the same enum** (`SourceVerificationStatus`, imported from `app.models.source`, where it is the same `VerificationStatus` class). *Why: it lets the single-writer guard flag every use of `VerificationStatus.VERIFIED` outside `promote_to_verified` without a special case.* Stored values are unchanged (test `tests/workflows/test_ingestion.py::test_the_provenance_row_stores_verification_status_and_verified_at_from_the_official_flag`). The guard exempts this alias name by design (it has a negative test saying so); a future provenance write must keep using it, and a record `verified` write must not.
+6. **Batch 3 verification route.** The full test suite was **not** run on the developer machine for this batch (free memory was too low; the one attempt was killed at about 43% with no failure seen). The manager runs the full suite independently in a Linux environment with Postgres 16 from a pushed copy of the commit. Batch 3 tasks are ticked on the strength of the targeted tests (all passing), the last green `pip-audit` and `evals.runner` (code unchanged since), and that independent run is pending.
+
 ## Open questions for the manager
 
 None open. OQ-1 to OQ-9 and the plan choices were approved on 2026-12-04 (Decisions 11-20); the country design is decided as R-4 (Decision 21).

@@ -83,6 +83,16 @@ class Settings(BaseSettings):
     llm_unavailable_retry_seconds: int = Field(default=60, ge=1, alias="LLM_UNAVAILABLE_RETRY_SECONDS")
     llm_ledger_retention_days: int = Field(default=90, ge=1, alias="LLM_LEDGER_RETENTION_DAYS")
 
+    # 004 (plan Technical Context, research R-09, R-12): the official-page confirmation step. Records looked at per
+    # tick (the gate's backfill share is the real bound on provider requests), the per-record back-off, the embedding
+    # batch size, and the page characters the extractor sees: a longer page is recorded as truncated and cannot
+    # promote a record (audit P4-EL-3).
+    confirm_batch: int = Field(default=10, ge=1, alias="CONFIRM_BATCH")
+    confirm_backoff_base_minutes: int = Field(default=60, ge=1, alias="CONFIRM_BACKOFF_BASE_MINUTES")
+    confirm_backoff_cap_minutes: int = Field(default=1440, ge=1, alias="CONFIRM_BACKOFF_CAP_MINUTES")
+    embed_batch_max: int = Field(default=100, ge=1, alias="EMBED_BATCH_MAX")  # an estimate until Batch 5 reads the limit
+    confirm_model_input_chars: int = Field(default=20000, ge=1000, alias="CONFIRM_MODEL_INPUT_CHARS")
+
     cadence_weekly_minutes: int = Field(default=1440, ge=15, alias="CADENCE_WEEKLY_MINUTES")
     cadence_monthly_minutes: int = Field(default=10080, ge=15, alias="CADENCE_MONTHLY_MINUTES")
     cadence_quarterly_minutes: int = Field(default=10080, ge=15, alias="CADENCE_QUARTERLY_MINUTES")
@@ -141,6 +151,12 @@ class Settings(BaseSettings):
     def _reserve_below_allowance(self) -> "Settings":
         if self.llm_user_facing_reserve >= self.llm_generation_daily_allowance:
             raise ValueError("LLM_USER_FACING_RESERVE must be below LLM_GENERATION_DAILY_ALLOWANCE")
+        return self
+
+    @model_validator(mode="after")
+    def _confirm_cap_not_below_base(self) -> "Settings":
+        if self.confirm_backoff_cap_minutes < self.confirm_backoff_base_minutes:
+            raise ValueError("CONFIRM_BACKOFF_CAP_MINUTES must not be below CONFIRM_BACKOFF_BASE_MINUTES")
         return self
 
     @model_validator(mode="after")
