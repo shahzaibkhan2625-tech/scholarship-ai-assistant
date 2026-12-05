@@ -35,8 +35,10 @@ def _run(env):
     """One monitoring run. Matches get `created_at = now()` (the transaction start), and this
     fixture keeps everything in one transaction, so every match would tie. Age the existing
     matches first so each run's match is strictly the latest; the alert logic's "prior match"
-    is then unambiguous instead of relying on the tiebreaker."""
+    is then unambiguous instead of relying on the tiebreaker. Alerts have the same problem (`created_at` is
+    `now()`, the transaction start, so two alerts tie and `_alerts(...)[-1]` is arbitrary): age them too."""
     env.session.execute(update(Match).values(created_at=Match.created_at - timedelta(minutes=1)))
+    env.session.execute(update(Alert).values(created_at=Alert.created_at - timedelta(minutes=1)))
     env.session.commit()
     return env.run(alert_channels=env.channels)
 
