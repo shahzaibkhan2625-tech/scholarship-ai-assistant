@@ -142,6 +142,9 @@ def _value_in_quote(requirement: ExtractedRequirement, quote_norm: str) -> bool:
         return bool(words) and any(w in quote_norm for w in words)
     if isinstance(value, (int, float)):
         return _number_in(value, quote_norm)
+    if isinstance(value, (list, tuple)):  # e.g. eligible nationalities: every item must be in the quote
+        items = [_normalize(str(item)) for item in value]
+        return bool(items) and all(item and item in quote_norm for item in items)
     text = _normalize(str(value))
     return bool(text) and text in quote_norm
 

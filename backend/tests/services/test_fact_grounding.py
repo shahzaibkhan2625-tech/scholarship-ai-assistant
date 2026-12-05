@@ -115,6 +115,16 @@ def test_eligibility_counts_only_grounded_known_requirements_outside_the_other_c
     assert page.eligibility_grounded_count == 3
 
 
+def test_a_list_value_is_grounded_when_every_item_is_in_the_quote():
+    text = "Open to citizens of Pakistan and Bangladesh only."
+    both = ground_facts(text, _data([_req(key="eligible_nationalities", category="nationality", value=["Pakistan", "Bangladesh"], evidence="citizens of Pakistan and Bangladesh")]))
+    assert both.requirements[0].grounded
+    partial = ground_facts(text, _data([_req(key="eligible_nationalities", category="nationality", value=["Pakistan", "Nepal"], evidence="citizens of Pakistan and Bangladesh")]))
+    assert not partial.requirements[0].grounded
+    empty = ground_facts(text, _data([_req(key="eligible_nationalities", category="nationality", value=[], evidence="citizens of Pakistan and Bangladesh")]))
+    assert not empty.requirements[0].grounded
+
+
 # -- dates ----------------------------------------------------------------------------------------------------------------
 
 

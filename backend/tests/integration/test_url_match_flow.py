@@ -9,9 +9,9 @@ from app.tools.web_fetch import FetchResult
 _FUTURE_DEADLINE = (date.today() + timedelta(days=90)).isoformat()
 
 
-def _mock_url_match(client, headers, url: str, extracted: ExtractedScholarshipData):
+def _mock_url_match(client, headers, url: str, extracted: ExtractedScholarshipData, html: str = "<html><body>page</body></html>"):
     with (
-        patch("app.workflows.url_match.graph.fetch_url", return_value=FetchResult(url=url, success=True, status_code=200, html="<html><body>page</body></html>")),
+        patch("app.workflows.url_match.graph.fetch_url", return_value=FetchResult(url=url, success=True, status_code=200, html=html)),
         patch("app.workflows.url_match.graph.extract_requirements_from_page", return_value=extracted),
         patch("app.workflows.url_match.graph.ingest_html_page", return_value=0),
     ):
@@ -37,11 +37,14 @@ def test_scenario_1_full_verdict_with_evidence_and_per_criterion_breakdown(authe
         degree_level="MS",
         deadline=_FUTURE_DEADLINE,
         requirements=[
-            ExtractedRequirement(category="gpa", key="min_gpa", value=3.5, mandatory=True, value_status="known", confidence="verified"),
+            ExtractedRequirement(category="gpa", key="min_gpa", value=3.5, mandatory=True, value_status="known", confidence="verified",
+                                 evidence="minimum GPA of 3.5"),
         ],
     )
 
-    response = _mock_url_match(client, headers, "https://example.test/scenario-1", extracted)
+    # 004 (T538): requirement labels come from the grounding check, so the page must carry the quote.
+    page = "<html><body><p>Applicants need a minimum GPA of 3.5 on a 4.0 scale.</p></body></html>"
+    response = _mock_url_match(client, headers, "https://example.test/scenario-1", extracted, html=page)
 
     assert response.status_code == 200
     verdict = response.json()["verdict"]
@@ -68,11 +71,13 @@ def test_scenario_2_hard_fail_overrides_strong_soft_alignment(authed_user) -> No
         name="Scenario 2 Scholarship",
         deadline=_FUTURE_DEADLINE,
         requirements=[
-            ExtractedRequirement(category="nationality", key="eligible_nationalities", value=["Pakistani"], mandatory=True, value_status="known", confidence="verified"),
+            ExtractedRequirement(category="nationality", key="eligible_nationalities", value=["Pakistani"], mandatory=True, value_status="known", confidence="verified",
+                                 evidence="open to Pakistani citizens only"),
         ],
     )
 
-    response = _mock_url_match(client, headers, "https://example.test/scenario-2", extracted)
+    page = "<html><body><p>This scholarship is open to Pakistani citizens only.</p></body></html>"
+    response = _mock_url_match(client, headers, "https://example.test/scenario-2", extracted, html=page)
 
     verdict = response.json()["verdict"]
     assert verdict["eligibility_verdict"] == "not"

@@ -3,7 +3,8 @@
 A source scan of every module under `backend/app`: the scholarship enum member `VerificationStatus.VERIFIED` may be READ
 (compared with `==`, `!=`, `in`, `is`) anywhere, but it may be WRITTEN (assigned, passed as a keyword argument such as
 `verification_status=` or `.values(...)`, used as a conditional result, put in a collection) only inside
-`scholarship_repo.promote_to_verified`. The migration and the tests are outside `backend/app` and may set it. The scan
+`scholarship_repo.promote_to_verified` or as an argument of a `ScholarshipSource(...)` provenance row. Every alias the file gives
+the enum (`import ... as`, `X = VerificationStatus`) counts as the enum (T587, 2026-12-05). The migration and the tests are outside `backend/app` and may set it. The scan
 also looks for the string forms (`"verified"` / `"VERIFIED"` assigned to a `verification_status`, and raw SQL that sets
 it). The scanner is itself tested against synthetic bad sources so the guard cannot pass vacuously."""
 
@@ -40,21 +41,58 @@ def _is_read(node: ast.AST, parents: dict[int, ast.AST]) -> bool:
     return isinstance(parent, ast.Compare)
 
 
+def _enum_names(tree: ast.AST) -> set[str]:
+    """Every name this file gives the enum: `VerificationStatus`, `from ... import VerificationStatus as X`, and `X = <alias>`."""
+    names = {_ENUM}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names.update(a.asname for a in node.names if a.name == _ENUM and a.asname)
+    changed = True
+    while changed:  # plain reassignments (`Foo = VerificationStatus`), to a fixed point
+        changed = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name) and node.value.id in names:
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id not in names:
+                        names.add(target.id)
+                        changed = True
+    return names
+
+
+def _names_the_enum(node: ast.AST, names: set[str]) -> bool:
+    """`Alias`, or a module attribute such as `models.VerificationStatus` (a module imported under any name)."""
+    return (isinstance(node, ast.Name) and node.id in names) or (isinstance(node, ast.Attribute) and node.attr in names)
+
+
+def _in_provenance_row(node: ast.AST, parents: dict[int, ast.AST]) -> bool:
+    """The nearest enclosing call is the `ScholarshipSource(...)` constructor: a provenance row, not a record's status."""
+    current = parents.get(id(node))
+    while current is not None:
+        if isinstance(current, ast.Call):
+            func = current.func
+            return (isinstance(func, ast.Name) and func.id == "ScholarshipSource") or (
+                isinstance(func, ast.Attribute) and func.attr == "ScholarshipSource"
+            )
+        current = parents.get(id(current))
+    return False
+
+
 def find_writes(source: str) -> list[tuple[int, str | None, str]]:
     """(line, enclosing function, what) for every WRITE of `VerificationStatus.VERIFIED` or of a string `verified`
     to a `verification_status`."""
     tree = ast.parse(source)
     parents = _parents(tree)
+    aliases = _enum_names(tree)
     writes: list[tuple[int, str | None, str]] = []
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Attribute)
             and node.attr == "VERIFIED"
-            and isinstance(node.value, ast.Name)
-            and node.value.id == _ENUM
+            and _names_the_enum(node.value, aliases)
             and not _is_read(node, parents)
+            and not _in_provenance_row(node, parents)
         ):
-            writes.append((node.lineno, _enclosing_function(parents, node), f"{_ENUM}.VERIFIED"))
+            writes.append((node.lineno, _enclosing_function(parents, node), ast.unparse(node)))
         if isinstance(node, ast.keyword) and node.arg == "verification_status" and isinstance(node.value, ast.Constant):
             if str(node.value.value).lower() == "verified":
                 writes.append((node.value.lineno, _enclosing_function(parents, node), "verification_status='verified'"))
@@ -137,5 +175,73 @@ def test_the_scanner_allows_reads_in_comparisons():
 
 
 def test_the_scanner_ignores_other_enums_that_share_the_member_name():
-    source = "def f(row):\n    row.lifecycle_status = LifecycleStatus.VERIFIED\n    row.x = SourceVerificationStatus.VERIFIED\n"
+    source = "def f(row):\n    row.lifecycle_status = LifecycleStatus.VERIFIED\n"
     assert find_writes(source) == []
+
+
+# -- T587: the enum under another name is the same enum (2026-12-05) -------------------------------------------------------
+
+
+def test_an_alias_of_the_enum_is_flagged_like_the_enum_itself():
+    source = (
+        "from app.models.source import VerificationStatus as Foo\n"
+        "def f(row):\n"
+        "    row.verification_status = Foo.VERIFIED\n"
+    )
+    assert [w[2] for w in find_writes(source)] == ["Foo.VERIFIED"]
+
+
+def test_an_aliased_module_import_is_flagged():
+    source = (
+        "import app.models.scholarship as m\n"
+        "from app.models import source as src\n"
+        "def f(row):\n"
+        "    row.verification_status = m.VerificationStatus.VERIFIED\n"
+        "    row.x = src.VerificationStatus.VERIFIED\n"
+    )
+    assert len(find_writes(source)) == 2
+
+
+def test_a_plain_reassignment_alias_is_flagged():
+    source = "Foo = VerificationStatus\ndef f(row):\n    row.verification_status = Foo.VERIFIED\n"
+    assert len(find_writes(source)) == 1
+
+
+def test_an_alias_in_a_comparison_is_still_a_read():
+    source = (
+        "from app.models.source import VerificationStatus as Foo\n"
+        "def f(row):\n"
+        "    return row.verification_status == Foo.VERIFIED or row.verification_status in (Foo.VERIFIED, Foo.LISTED)\n"
+    )
+    assert find_writes(source) == []
+
+
+def test_a_write_inside_a_provenance_row_constructor_is_allowed_even_through_an_alias():
+    source = (
+        "from app.models.source import VerificationStatus as Foo\n"
+        "def f(session, confirmed):\n"
+        "    session.add(ScholarshipSource(url='x', verification_status=Foo.VERIFIED if confirmed else Foo.UNVERIFIED))\n"
+        "    session.add(ScholarshipSource(verification_status=VerificationStatus.VERIFIED))\n"
+        "    session.add(models.ScholarshipSource(verification_status=VerificationStatus.VERIFIED))\n"
+    )
+    assert find_writes(source) == []
+
+
+def test_the_same_write_inside_a_record_constructor_or_any_other_call_is_flagged():
+    source = (
+        "from app.models.source import VerificationStatus as Foo\n"
+        "def f(session):\n"
+        "    session.add(Scholarship(verification_status=Foo.VERIFIED))\n"
+        "    other(verification_status=Foo.VERIFIED)\n"
+        "    ScholarshipSource(x=Scholarship(verification_status=Foo.VERIFIED))\n"
+    )
+    assert len(find_writes(source)) == 3
+
+
+def test_a_provenance_constructor_elsewhere_in_the_file_does_not_excuse_a_plain_write():
+    source = (
+        "def f(row, session):\n"
+        "    session.add(ScholarshipSource(verification_status=VerificationStatus.UNVERIFIED))\n"
+        "    row.verification_status = VerificationStatus.VERIFIED\n"
+    )
+    assert len(find_writes(source)) == 1

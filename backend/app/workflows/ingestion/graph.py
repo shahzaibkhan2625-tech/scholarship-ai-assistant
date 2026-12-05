@@ -49,9 +49,6 @@ from app.models.scholarship import (
     VerificationStatus,
 )
 from app.models.source import FetchStatus, ScholarshipSource
-# 004: the same enum under a second name for provenance rows (`scholarship_sources.verification_status`): a source-row `verified`
-# is not a scholarship `verified`, and the single-writer guard (tests/core/test_verified_single_writer.py) exempts this alias.
-from app.models.source import VerificationStatus as SourceVerificationStatus
 from app.rag.embed import ingest_html_page
 from app.schemas.source import SourceFetchLogCreate
 from app.services import classify as classify_service
@@ -477,9 +474,9 @@ def _store_node(state: IngestionState) -> dict:
                     url=state["source_url"],
                     verified_at=datetime.now(timezone.utc) if state.get("official_source_confirmed") else None,
                     verification_status=(
-                        SourceVerificationStatus.VERIFIED
+                        VerificationStatus.VERIFIED
                         if state.get("official_source_confirmed")
-                        else SourceVerificationStatus.UNVERIFIED
+                        else VerificationStatus.UNVERIFIED
                     ),
                 )
             )
@@ -633,9 +630,7 @@ def _store_node(state: IngestionState) -> dict:
                 url=state["source_url"],
                 verified_at=datetime.now(timezone.utc) if state.get("official_source_confirmed") else None,
                 verification_status=(
-                    SourceVerificationStatus.VERIFIED
-                    if state.get("official_source_confirmed")
-                    else SourceVerificationStatus.UNVERIFIED
+                    VerificationStatus.VERIFIED if state.get("official_source_confirmed") else VerificationStatus.UNVERIFIED
                 ),
             )
         )

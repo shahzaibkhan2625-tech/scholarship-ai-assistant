@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 1 | Deploy automation (R-3) and the `www.` / sub-domain fix | T479-T493 | 15 |
 | 2 | `listed`, reversible migration, lifecycle consistency, every consumer | T494-T517 | 24 |
-| 3 | Official-page confirmation step | T518-T540 | 23 |
+| 3 | Official-page confirmation step | T518-T540, T587 | 24 |
 | 4 | Country (R-4), funding, closed/expired, duplicates, conflict policy, ingestion back-off, alert gaps | T541-T567 | 27 |
 | 5 | Index, post-deploy checks, eval, audit, close-out | T568-T586 | 19 |
 
@@ -219,6 +219,7 @@ Batches run in order 1 to 5. Inside a batch, test tasks come first. Batch 1 is i
 - [X] T538 [US1] Run the grounding function in the URL-match persist node and override the model's labels; nothing else about the workflow changes — `backend/app/workflows/url_match/graph.py` (EXTENDED) — Depends: T536, T522, T523 — Satisfies: FR-VERIFY-8 **Done 2026-12-05**
 - [X] T539 [US1] Write the evidence snippets and deadline state when facts are stored; return them from the read route — `backend/app/data/repositories/scholarship_repo.py`, `backend/app/api/scholarships.py`, `backend/app/schemas/scholarship.py` (EXTENDED) — Depends: T537, T529, T516 — Satisfies: FR-VERIFY-9 **Done 2026-12-05**
 - [X] T540 Extend the live-drift contract with the evidence, deadline-state and confirmation fields — `specs/004-trustworthy-scholarship-records/contracts/openapi.yaml` (EXTENDED) — Depends: T539, T517 — Satisfies: contracts/api-delta.md section 2 **Done 2026-12-05**
+- [X] T587 [US1] Make the single-writer guard exact: it resolves every alias of `VerificationStatus` from the file's imports (`from ... import VerificationStatus as X`, module-attribute access, `X = VerificationStatus`), treats `Alias.VERIFIED` like `VerificationStatus.VERIFIED`, and allows a write only inside `promote_to_verified` or as an argument of a `ScholarshipSource(...)` provenance-row constructor; revert the `SourceVerificationStatus` alias in the ingestion graph — `backend/tests/core/test_verified_single_writer.py` (EXTENDED), `backend/app/workflows/ingestion/graph.py` (REVERTED to its pre-Batch-3 text) — Depends: T527 — Satisfies: FR-VERIFY-1, SC-002, ADR-0017 decision 5 **Done 2026-12-05** (manager decision after the first Linux run)
 
 **Checkpoint**: Batch 3 complete. **[OWNER]** After deploy run `python -m app.services.record_confirmation dry-run` first (no provider request) and read the found / not-found counts, then `run --limit 5`, then let the scheduler drain.
 
