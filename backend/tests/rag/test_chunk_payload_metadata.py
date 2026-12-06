@@ -72,4 +72,4 @@ def test_ingest_writes_the_metadata_beside_the_existing_fields(monkeypatch):
     assert with_meta["section_type"] == "eligibility" and with_meta["degree_level"] == "MS" and with_meta["country"] == "FR"
     assert {"scholarship_id", "source_url", "text", "retrieved_at", "generation", "ingested_at"} <= set(with_meta)
     [bare] = qdrant.payloads(scholarship_id="sid-2")
-    assert bare["section_type"] == "other" and bare["degree_level"] is None and bare["country"] is None  # present, null
+    assert bare["section_type"] == "other" and bare.get("degree_level") is None and bare.get("country") is None  # absent: unknown

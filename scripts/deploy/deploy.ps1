@@ -67,12 +67,17 @@ $checkPassword = $null
 $exportLine = $null
 try {
     $ownerUrl = Read-Host -Prompt 'Owner direct database URL (not echoed)' -MaskInput
+    if ([string]::IsNullOrWhiteSpace($ownerUrl)) { throw "empty input for 'Owner direct database URL (not echoed)': nothing was run" }
     Write-Host "Owner URL length: $($ownerUrl.Length) characters"
     if (-not $NoPostCheck) {
         $appUrl = Read-Host -Prompt 'scholarship_app database URL (not echoed)' -MaskInput
+        if ([string]::IsNullOrWhiteSpace($appUrl)) { throw "empty input for 'scholarship_app database URL (not echoed)': nothing was run" }
         $operatorToken = Read-Host -Prompt 'Operator access token (not echoed)' -MaskInput
+        if ([string]::IsNullOrWhiteSpace($operatorToken)) { throw "empty input for 'Operator access token (not echoed)': nothing was run" }
         $checkEmail = Read-Host -Prompt 'Check account e-mail (not echoed)' -MaskInput
+        if ([string]::IsNullOrWhiteSpace($checkEmail)) { throw "empty input for 'Check account e-mail (not echoed)': nothing was run" }
         $checkPassword = Read-Host -Prompt 'Check account password (not echoed)' -MaskInput
+        if ([string]::IsNullOrWhiteSpace($checkPassword)) { throw "empty input for 'Check account password (not echoed)': nothing was run" }
     }
 
     # The export line goes first on stdin, then the script: bash -s runs both. Single quotes inside the URL are escaped.

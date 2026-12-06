@@ -421,35 +421,46 @@ Open: the `MONITORING_INTERVAL_MINUTES` decision and the SC-001 / SC-007 results
 
 ### 004 deployment record
 
-**[OWNER]** Fill this in after the deploy (§18 is the procedure; `scripts/deploy/deploy.ps1` prints the results to copy). Nothing here is filled in until the deploy has happened.
+Deployed by the owner with `scripts/deploy/deploy.ps1` on 2026-12-06 (2026-12-07 in Pakistan). Section 18 is the procedure.
 
 | | |
 |---|---|
-| Deployed | _(date, container start time from the "scheduler configuration" log line)_ |
-| Branch / commit | _(deployed commit)_ |
-| Previous image id (rollback) | _(image id, tagged `localhost/scholarship-ai-assistant_backend:pre-004` before the build)_ |
-| New image id | _(image id)_ |
-| `.env` backup | _(`.env.pre-004` on the VM, mode 600; any `.env` change)_ |
-| Alembic | _(pre-flight `alembic current` with the owner URL, then `b4e7a91c3d52` -> `d7f3a1b8c906` (head))_ |
-| Role script re-run (`migration_role=...`, `skip_password=1`) | _(flags login/super/createdb/createrole/bypassrls; `can_create_in_public`; `scholarship_app` privileges on `record_confirmation`, `scholarship_merges`, `verification_reclassification`)_ |
-| Containers | _(recreated in the §10 step 3 order; both Up; `/health`)_ |
-| Start-up log | _(the "scheduler configuration" line, unchanged apart from the new settings)_ |
-| Confirmation `dry-run` counts | _(`python -m app.services.record_confirmation dry-run`: per source `found` / `no_detail_link` / `ambiguous_link` / `off_domain_link` / `outside_prefix`; and `status`)_ |
+| Deployed | 2026-12-06 21:19 UTC (2026-12-07 02:19 PKT): the container start from the "scheduler configuration" line, `2026-12-06T21:19:14.472+00:00` |
+| Branch / commit | `main`, fast-forwarded by the owner `8533f08..56394ec`; deployed `56394ec` |
+| Previous image id (rollback) | `006c15f430de`, tagged `localhost/scholarship-ai-assistant_backend:pre-004` before the build |
+| New image id | `2698367a1ed6` (`:latest`) |
+| `.env` backup | `.env.pre-004` on the VM, mode 600; `.env` unchanged |
+| Alembic | pre-flight `b4e7a91c3d52 (head)` with the owner URL; `b4e7a91c3d52 -> d7f3a1b8c906`; after: current = head = `d7f3a1b8c906` |
+| Role script re-run (`migration_role=neondb_owner`, `skip_password=1`) | login `t`, superuser/createdb/createrole/bypassrls `f`; `can_create_in_public` `f`; the app role's use of the three 004 tables confirmed by check 15 |
+| Containers | recreated in the section 10 step 3 order; both Up; `/health` returned `{"status":"ok"}` after 4 connection-refused tries during start-up |
+| Start-up log | the "scheduler configuration" line is present: `tick_interval_minutes` 360, `llm_generation_allowance` 20, unchanged from 003; no "owner-level rights" line |
+| Confirmation `dry-run` counts | `status`: listed records 56, every state 0 (rows are created when the scheduler first takes a record); `dry-run`: `www.hec.gov.pk` found=28, no_detail_link=14; `www.eacea.ec.europa.eu` no_detail_link=3, off_domain_link=11 (total 56) |
 
 | Post-deploy check | Result | Notes |
 |---|---|---|
-| 1-6 | _(PASS / FAIL)_ | `post_deploy_check.py` |
-| 7. Alert e-mail within 5 minutes (manual) | _(MANUAL)_ | |
-| 8-12 | _(PASS / FAIL)_ | `post_deploy_check.py` |
-| 13. Start-up line (manual) | _(MANUAL)_ | |
-| 14. Alembic head is the 004 revision | _(PASS / FAIL)_ | |
-| 15. App role uses the three new tables; CREATE TABLE still refused | _(PASS / FAIL)_ | |
-| 16. No verified record lacks a promotion row | _(PASS / FAIL)_ | |
-| 17. `GET /coverage` reports listed and verified counts separately | _(PASS / FAIL)_ | |
-| 18. A listed record reads listed; Q&A never labels it verified | _(PASS / FAIL / MANUAL when no listed record exists)_ | |
-| 19. Start-up line (manual) | _(MANUAL)_ | |
+| 1-6 | PASS | `post_deploy_check.py` |
+| 7. Alert e-mail within 5 minutes (manual) | MANUAL | Open: confirm the next alert e-mail arrives within 5 minutes. |
+| 8-12 | PASS | `post_deploy_check.py` |
+| 13. Start-up line (manual) | MANUAL | Met by deploy step 10, which printed the line. |
+| 14. Alembic head is the 004 revision | PASS | |
+| 15. App role uses the three new tables; CREATE TABLE still refused | PASS | |
+| 16. No verified record lacks a promotion row | PASS | |
+| 17. `GET /coverage` reports listed and verified counts separately | PASS | |
+| 18. A listed record reads listed; Q&A never labels it verified | PASS | |
+| 19. Start-up line (manual) | MANUAL | Met by deploy step 10: interval and budget unchanged. |
 
-`post_deploy_check.py` ended with _("RESULT: ...")_.
+`post_deploy_check.py` ended with "RESULT: no failures (checks 7, 13 and 19 are manual; 18 is manual when no listed record exists)".
+
+**Maintenance commands, 2026-12-07**
+
+- `merge_duplicates` dry-run: groups 0, nothing to merge; `--apply` not run (nothing to do).
+- `reindex_chunks` dry-run: points 28, pages 2, older 14, without generation 28, without metadata 28. `--apply`: points deleted 14, points updated 14. Dry-run after: points 14, older 0, without generation 0, without metadata 14. Diagnosis (read-only): the 14 points belong to 2 pages whose scholarship rows do not exist (orphans), and real Qdrant does not keep None payload values. Fixed in code by T591; the 14 orphan points stay in production until `reindex_chunks --apply` is run from an image that contains T591 (after the next deploy).
+
+**Operational events, 2026-12-07**
+
+- The first `deploy.ps1 -DryRun` on Windows failed: `ssh` was not on the PowerShell 7 PATH, and the VM key had no `~/.ssh/config` entry (runbook section 18 now lists both); then `bash: line 312: $'\r'` (exit 127) from the CRLF that Windows PowerShell appends when it pipes to ssh (fixed by T590 before the real deploy).
+- The post-deploy check inside `deploy.ps1` stopped with `missing environment variables: CHECK_ACCOUNT_PASSWORD, APP_DATABASE_URL` (two prompts received empty input) after all ten VM steps had passed. No rollback was needed: the check was re-run on its own with the variables set in the owner's shell, and every automated check passed. `deploy.ps1` now refuses empty input before ssh (T592).
+- Both account passwords (the owner's operator account and the fixed check account) were reset on 2026-12-07 with the procedure "Account password reset (owner procedure)" after section 14. Not written to `audit_log`.
 
 ## 14. Database roles
 

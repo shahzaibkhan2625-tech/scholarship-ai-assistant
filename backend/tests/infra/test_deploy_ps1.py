@@ -42,6 +42,21 @@ def test_every_secret_prompt_is_a_masked_read_host_on_its_own_line():
         assert re.match(r"^\s*\$\w+\s*=\s*Read-Host\b", line), line.strip()
 
 
+def test_every_secret_prompt_is_checked_for_empty_input_before_ssh():
+    """Production event 2026-12-07: two masked prompts received empty input, all ten VM steps passed, then the post-deploy check
+    failed on missing variables. An empty answer must stop the run BEFORE ssh is called, and never print the value."""
+    code = "\n".join(_code_lines())
+    first_send = code.index("($exportLine + $vmScript) | ssh")
+    for name in ("ownerUrl", "appUrl", "operatorToken", "checkEmail", "checkPassword"):
+        needle = f"IsNullOrWhiteSpace(${name})"
+        assert needle in code, f"no empty-input check for ${name}"
+        assert code.index(needle) < first_send, f"the check for ${name} comes after ssh is called"
+    for line in code.splitlines():
+        if "IsNullOrWhiteSpace" in line:
+            assert "nothing was run" in code[code.index(line) : code.index(line) + 400]  # the refusal says so
+    assert code.count("throw ") >= 5  # one refusal per prompt
+
+
 def test_only_the_length_of_the_owner_url_is_ever_shown():
     shown = [ln for ln in _code_lines() if re.search(r"\b(Write-Host|Write-Output|Write-Verbose|Write-Debug|Write-Warning|Write-Information)\b", ln)]
     for line in shown:

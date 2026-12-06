@@ -102,4 +102,4 @@ def test_a_record_with_a_page_is_indexed_with_its_metadata(session, monkeypatch)
     rc.drain_record_confirmation(session, now=NOW, fetch=world.fetch, sleep=world.sleep)
     points = qdrant.payloads(scholarship_id=str(record.id))
     assert points and all(p["country"] == "DE" for p in points)  # the code stored by this very pass (grounded on the page)
-    assert all("section_type" in p and "degree_level" in p for p in points)
+    assert all("section_type" in p and p.get("degree_level") is None for p in points)  # the record has no degree level: absent, unknown

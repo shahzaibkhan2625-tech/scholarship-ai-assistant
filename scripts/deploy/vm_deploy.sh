@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2329  # the ten step functions are called by name ("step_$1"), which shellcheck 0.11 cannot see once the script ends in an exit
+# shellcheck disable=SC2317,SC2329  # the step functions are called by name ("step_$1"); after the final exit, shellcheck 0.9/0.10 report SC2317 and 0.11 reports SC2329 for them
 # One-shot production deploy of feature 004 (decision R-3). Runs ON THE VM, from the repository root, normally started
 # from the owner's machine by scripts/deploy/deploy.ps1 (which pipes this file to `bash -s` over ssh).
 #

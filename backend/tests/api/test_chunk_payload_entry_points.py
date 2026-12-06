@@ -63,10 +63,10 @@ def test_the_payload_has_the_text_the_url_the_time_and_the_metadata(authed_user,
 def test_a_record_with_two_countries_has_a_null_country_in_the_payload(authed_user, vectors):
     sid, _ = _match_url(authed_user, "Germany, France")
     [payload] = vectors.payloads(scholarship_id=sid)
-    assert payload["country"] is None
+    assert payload.get("country") is None  # absent: unknown (real Qdrant keeps no None values)
 
 
 def test_a_record_without_a_degree_level_has_it_null(authed_user, vectors):
     sid, _ = _match_url(authed_user, "France", degree=None)
     [payload] = vectors.payloads(scholarship_id=sid)
-    assert payload["degree_level"] is None and payload["country"] == "FR"
+    assert payload.get("degree_level") is None and payload["country"] == "FR"  # absent: unknown

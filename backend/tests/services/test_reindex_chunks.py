@@ -65,6 +65,7 @@ def test_dry_run_is_the_default_prints_counts_only_and_changes_nothing(world, ca
     out = capsys.readouterr().out
     assert "dry-run" in out and "nothing written" in out
     assert "points: 7" in out and "pages: 2" in out and "older points to delete: 3" in out and "without generation: 7" in out
+    assert "orphan points: 1" in out
     assert _snapshot(world.qdrant) == before and world.qdrant.calls == []
     assert world.record.name not in out and "http" not in out and "Eligibility" not in out  # counts only
     assert rx.main(["--dry-run"]) == 0 and _snapshot(world.qdrant) == before
@@ -85,8 +86,7 @@ def test_apply_adds_the_metadata_and_one_fresh_generation_per_page(world):
     by_text = {p["text"]: p["section_type"] for p in kept}
     assert by_text[TEXTS[0]] == "eligibility" and by_text[TEXTS[1]] == "funding" and by_text[TEXTS[2]] == "other"
     assert len({p["generation"] for p in kept}) == 1 and kept[0]["generation"]
-    [orphan] = world.qdrant.payloads(source_url="https://gone.example.test/")
-    assert orphan["degree_level"] is None and orphan["country"] is None and orphan["generation"]  # no record: null, never guessed
+    assert world.qdrant.payloads(source_url="https://gone.example.test/") == []  # its record is gone: the orphan point is deleted
 
 
 def test_apply_makes_no_embedding_and_no_generation_request(world):
@@ -111,6 +111,7 @@ def test_a_dry_run_after_apply_reports_a_clean_index(world, capsys):
     rx.main([])
     out = capsys.readouterr().out
     assert "older points to delete: 0" in out and "without generation: 0" in out and "without metadata: 0" in out
+    assert "orphan points: 0" in out
 
 
 def test_without_a_collection_it_reports_zero_and_does_nothing(db_session_factory, monkeypatch, capsys):
@@ -121,3 +122,39 @@ def test_without_a_collection_it_reports_zero_and_does_nothing(db_session_factor
     monkeypatch.setattr(qdrant_client, "get_qdrant_client", lambda: empty)
     assert rx.main(["--apply"]) == 0
     assert "points: 0" in capsys.readouterr().out and empty.calls == []
+
+
+def test_a_record_with_null_country_and_degree_is_clean_after_one_apply(world, db_session_factory, capsys):
+    bare = Scholarship(name=f"Bare {uuid.uuid4().hex[:6]}", official_scholarship_url="https://b.example.test/x", country=None, degree_level=None)
+    world.session.add(bare)
+    world.session.commit()
+    ids = [
+        world.qdrant.add({"scholarship_id": str(bare.id), "source_url": "https://b.example.test/p", "text": text, "retrieved_at": NEW})
+        for text in ("Eligibility: a degree is required.", "Contact us by post.")
+    ]
+    assert rx.main(["--apply"]) == 0
+    for pid in ids:
+        payload = world.qdrant.points[pid]["payload"]
+        assert payload["section_type"] and payload["generation"]
+        assert "degree_level" not in payload and "country" not in payload  # unknown is stored as absent, never as None
+    capsys.readouterr()
+    rx.main([])
+    assert "points without metadata: 0" in capsys.readouterr().out
+    world.qdrant.calls.clear()
+    assert rx.main(["--apply"]) == 0
+    assert world.qdrant.calls == []  # a second apply makes no Qdrant call at all
+
+
+def test_apply_deletes_orphan_points_and_reports_them(world, capsys):
+    rx.main([])
+    assert "orphan points: 1" in capsys.readouterr().out
+    assert rx.main(["--apply"]) == 0
+    assert "points deleted: 4" in capsys.readouterr().out  # 3 stale points and 1 orphan
+    assert world.orphan not in world.qdrant.points
+    # a scholarship_id that is not a UUID can never match a record either: it is an orphan too
+    junk = world.qdrant.add({"scholarship_id": "not-a-uuid", "source_url": "https://x.example.test/", "text": "junk", "retrieved_at": NEW})
+    rx.main([])
+    assert "orphan points: 1" in capsys.readouterr().out
+    rx.main(["--apply"])
+    assert "points deleted: 1" in capsys.readouterr().out and junk not in world.qdrant.points
+    assert len(world.qdrant.payloads(scholarship_id=str(world.record.id))) == 3  # the record's own points are untouched

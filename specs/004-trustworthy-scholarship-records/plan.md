@@ -441,6 +441,12 @@ Each is a difference between the plan or tasks and the code as built, or a conse
 6. **Post-deploy check 9 also accepts the 004 head when the 004 checks run** (the 004 revision descends from 003, so after the migration the old check 9 would fail forever); its default is unchanged. `main()` now runs all nineteen checks; `deploy.ps1` prints that checks 7, 13 and 19 are manual, and 18 when no listed record exists. Check 15 asks the server for the INSERT privilege (`has_table_privilege`) instead of inserting a row, so nothing is ever written.
 7. **Audit (T586):** two rows needed a task (T588 the script `main`, T589 the tick and route for the monitoring-path conflict rule). T584 and T586 stay unticked: the full suite was not run here.
 
+## Deviations from this plan, found in production (recorded 2026-12-07)
+
+1. **Orphan chunk points are deleted by `reindex_chunks --apply`** (the plan kept them with null metadata). Why: their scholarship row does not exist, so no query can retrieve them and their metadata can never be filled; keeping them made the index report never clean. Production had 14 (2 pages); origin unknown (no app path deletes scholarship rows except merge_duplicates, which merged 0).
+2. **Unknown chunk metadata is stored as an ABSENT key, not a null value.** Why: real Qdrant does not keep None payload values (observed 2026-12-07); no app query filters on these keys, so absent and null are equivalent to the app. The fake now mirrors this.
+3. **The deploy script fixes found by the owner's first Windows run:** the explicit `exit` (T590), the Windows ssh prerequisites in runbook section 18, the empty-input refusal (T592), and the shellcheck directive that covers 0.9 to 0.11.
+
 ## Open questions for the manager
 
 None open. OQ-1 to OQ-9 and the plan choices were approved on 2026-12-04 (Decisions 11-20); the country design is decided as R-4 (Decision 21).

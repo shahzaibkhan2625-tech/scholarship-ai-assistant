@@ -51,7 +51,9 @@ class FakeQdrant:
     def upsert(self, *, collection_name, points, **kwargs):
         self._check("upsert")
         for point in points:
-            self.points[str(point.id)] = {"vector": point.vector, "payload": dict(point.payload)}
+        # Real Qdrant (qdrant-client) does not keep None-valued payload keys: observed in production on 2026-12-07
+        # (set_payload with degree_level=None and country=None left both keys absent). The fake mirrors that.
+            self.points[str(point.id)] = {"vector": point.vector, "payload": {k: v for k, v in point.payload.items() if v is not None}}
         self.calls.append("upsert")
 
     @staticmethod
@@ -86,7 +88,9 @@ class FakeQdrant:
     def set_payload(self, *, collection_name, payload, points, **kwargs):
         self._check("set_payload")
         for pid in self._select(points):
-            self.points[pid]["payload"].update(payload)
+        # Real Qdrant (qdrant-client) does not keep None-valued payload keys: observed in production on 2026-12-07
+        # (set_payload with degree_level=None and country=None left both keys absent). The fake mirrors that.
+            self.points[pid]["payload"].update({k: v for k, v in payload.items() if v is not None})
         self.calls.append("set_payload")
 
     def scroll(self, *, collection_name, scroll_filter=None, limit=100, offset=None, with_payload=True, with_vectors=False, **kwargs):
