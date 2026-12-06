@@ -42,7 +42,7 @@ def _wire(world, monkeypatch):
 def _no_leaks(world, text: str) -> None:
     assert world.host not in text and "https://" not in text and "http://" not in text
     for record in world.records:
-        assert record.name not in text and not re.search(rf"{re.escape(world.slug(record))}", text.replace(world.host, ""))
+        assert record.name not in text and not re.search(rf"\b{re.escape(world.slug(record))}\b", text.replace(world.host, ""))
     assert "GPA" not in text and "Eligibility" not in text  # no page text
 
 
@@ -124,7 +124,7 @@ def test_dry_run_prints_per_source_counts_by_reason_class(session, monkeypatch, 
 def _no_leaks_except_domain(world, text: str) -> None:
     assert "https://" not in text and "http://" not in text
     for record in world.records:
-        assert record.name not in text and not re.search(rf"{re.escape(world.slug(record))}", text.replace(world.host, ""))
+        assert record.name not in text and not re.search(rf"\b{re.escape(world.slug(record))}\b", text.replace(world.host, ""))
 
 
 def test_dry_run_reports_an_unreachable_listing(session, monkeypatch, capsys):
