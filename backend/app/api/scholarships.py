@@ -40,5 +40,6 @@ def get_scholarship(
             "official_page_url": confirmation.official_page_url if confirmation is not None else None,
             "confirmed_at": confirmation.confirmed_at if confirmation is not None else None,
             "evidence": scholarship_repo.evidence_entries(db, scholarship),
+            **scholarship_repo.country_view(db, scholarship),
         }
     )

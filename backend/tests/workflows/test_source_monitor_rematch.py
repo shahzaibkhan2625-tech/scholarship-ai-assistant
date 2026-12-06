@@ -45,9 +45,9 @@ def test_new_scholarship_is_rematched_through_match_scholarship_and_alerted(env,
     calls = []
     real = alerts.match_scholarship
 
-    def spy(db, user_id, profile, scholarship):
+    def spy(db, user_id, profile, scholarship, **kwargs):
         calls.append((user_id, scholarship.name))
-        return real(db, user_id, profile, scholarship)
+        return real(db, user_id, profile, scholarship, **kwargs)
 
     monkeypatch.setattr(alerts, "match_scholarship", spy)
 

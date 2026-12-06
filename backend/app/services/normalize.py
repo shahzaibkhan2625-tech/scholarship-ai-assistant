@@ -30,12 +30,20 @@ def normalize_record(raw: dict[str, Any], *, keys: list[str] | None = None) -> l
     `unknown` — never a guessed default.
 
     `keys` restricts which top-level fields are normalized (defaults to
-    every key in `raw` that isn't itself a `_status`/`_confidence` sidecar).
+    every key in `raw` that isn't the `_status`/`_confidence` sidecar of another
+    PRESENT key: 004 FR-DATA-2, `funding_status` is a field, not a sidecar of a
+    missing `funding`). A sidecar that contradicts the value is ignored: an
+    absent value is always `unknown` (a `known` sidecar cannot make it known),
+    and a present value is never `unknown`.
     """
 
-    candidate_keys = keys if keys is not None else [
-        key for key in raw if not key.endswith("_status") and not key.endswith("_confidence")
-    ]
+    def _is_sidecar(key: str) -> bool:
+        for suffix in ("_status", "_confidence"):
+            if key.endswith(suffix) and key[: -len(suffix)] in raw:
+                return True
+        return False
+
+    candidate_keys = keys if keys is not None else [key for key in raw if not _is_sidecar(key)]
 
     normalized: list[NormalizedField] = []
     for key in candidate_keys:
@@ -49,7 +57,8 @@ def normalize_record(raw: dict[str, Any], *, keys: list[str] | None = None) -> l
                 NormalizedField(
                     key=key,
                     value=None,
-                    value_status=explicit_status if explicit_status in _VALID_VALUE_STATUSES else "unknown",
+                    # a `known` sidecar on an absent value contradicts it: the value rule (absent is unknown) wins
+                    value_status=explicit_status if explicit_status in _VALID_VALUE_STATUSES and explicit_status != "known" else "unknown",
                     confidence=explicit_confidence if explicit_confidence in _VALID_CONFIDENCES else "unknown",
                 )
             )
@@ -59,7 +68,8 @@ def normalize_record(raw: dict[str, Any], *, keys: list[str] | None = None) -> l
             NormalizedField(
                 key=key,
                 value=value,
-                value_status=explicit_status if explicit_status in _VALID_VALUE_STATUSES else "known",
+                # an `unknown` sidecar on a present value contradicts it: the value rule (present is known) wins
+                value_status=explicit_status if explicit_status in _VALID_VALUE_STATUSES and explicit_status != "unknown" else "known",
                 confidence=explicit_confidence if explicit_confidence in _VALID_CONFIDENCES else "inferred",
             )
         )

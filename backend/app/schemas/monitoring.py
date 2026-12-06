@@ -24,6 +24,8 @@ class MonitoringRunRead(BaseModel):
     # 003 FR-OBS-3: checks skipped as unchanged / deferred for budget or pause (0 on older rows).
     sources_skipped: int = 0
     sources_deferred: int = 0
+    # 004 AL-13: owner x event pairs not processed because the per-run re-match cap was hit (0 on older rows).
+    alerts_dropped: int = 0
 
 
 class MonitoringRunDetail(MonitoringRunRead):

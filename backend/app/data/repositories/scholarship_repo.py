@@ -9,6 +9,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.hosts import normalize_host
+from app.core.names import name_key
 from app.models.funding import FundingDetails
 from app.models.record_confirmation import RecordConfirmation
 from app.models.requirement import Requirement, RequirementCategory
@@ -16,6 +17,7 @@ from app.models.scholarship import LifecycleStatus, Scholarship, ScholarshipFiel
 from app.models.source import ScholarshipSource, SourceRegistry, SourceStatus
 
 if TYPE_CHECKING:  # the grounded facts are duck-typed here: the repository stays free of service imports
+    from app.services.country import CountryResult
     from app.services.fact_grounding import GroundedPage
 
 
@@ -57,10 +59,15 @@ def find_by_name(db: Session, name: str) -> list[Scholarship]:
     without this, two independent `run_ingestion` calls for the same
     scholarship (e.g. two discovery query-plan steps hitting different
     sources) would never see each other's already-persisted row."""
-    normalized = name.strip().lower()
-    if not normalized:
+    key = name_key(name)
+    if not key:
         return []
-    stmt = select(Scholarship).where(func.lower(Scholarship.name) == normalized)
+    # 004: the shared key (case, diacritics, punctuation, whitespace) cannot be expressed in SQL, so the names are compared
+    # in Python (id + name only) and the matching rows are then loaded.
+    ids = [row_id for row_id, row_name in db.execute(select(Scholarship.id, Scholarship.name)).all() if name_key(row_name) == key]
+    if not ids:
+        return []
+    stmt = select(Scholarship).where(Scholarship.id.in_(ids)).order_by(Scholarship.retrieved_at, Scholarship.id)
     return list(db.execute(stmt).scalars().all())
 
 
@@ -276,6 +283,23 @@ def evidence_entries(db: Session, scholarship: Scholarship) -> list[dict]:
     return entries
 
 
+def country_view(db: Session, scholarship: Scholarship) -> dict:
+    """The 004 country fields of a record for the read route: the ISO host-country list, the raw group names and unrecognised
+    parts, and the verbatim pre-004 value (R-4). Empty list / None when the record has none."""
+    rows = {f.key: f for f in get_field_rows(db, scholarship.id) if f.key in ("countries", "country_groups", "country_raw")}
+
+    def listed(key: str) -> list[str]:
+        row = rows.get(key)
+        return [str(v) for v in row.value] if row is not None and isinstance(row.value, list) else []
+
+    raw = rows.get("country_raw")
+    return {
+        "countries": listed("countries"),
+        "country_groups": listed("country_groups"),
+        "country_raw": raw.value if raw is not None and isinstance(raw.value, str) else None,
+    }
+
+
 def deadline_state(db: Session, scholarship: Scholarship) -> str:
     """`date`, `rolling`, `not_applicable` or `unknown`, from the STORED grounded facts (the same rule `promote_to_verified`
     applies): a date needs its stored quote, a non-date state needs its own."""
@@ -286,6 +310,37 @@ def deadline_state(db: Session, scholarship: Scholarship) -> str:
     if scholarship.deadline is not None and date_field is not None and (date_field.evidence_snippet or "").strip():
         return "date"
     return "unknown"
+
+
+def set_country(
+    scholarship: Scholarship, result: "CountryResult", *, source_id: uuid.UUID | None = None, grounded: bool = False,
+    now: datetime | None = None,
+) -> None:
+    """Store a NEW country value by the R-4 rules (004 FR-DATA-1). Works on a new (unsaved) or a stored record, through its
+    `fields` relationship, and does not commit. The single column is set only when exactly one code results, else NULL; the
+    code list is the `countries` field (`inferred`, or `known` + verified when the confirmation step grounded it); group
+    names and unrecognised parts are the `country_groups` field. No `country_raw` row is ever written here (the migration
+    owns that key). Callers apply it only to a record whose country is unknown, or from the confirmation step."""
+    scholarship.country = result.column
+    by_key = {f.key: f for f in scholarship.fields}
+
+    def put(key: str, value, status: str, confidence: str) -> None:
+        field = by_key.get(key)
+        if field is None:
+            field = ScholarshipField(key=key)
+            scholarship.fields.append(field)
+        field.value, field.value_status, field.confidence, field.source_id = value, status, confidence, source_id
+        field.last_verified_at = now if grounded else field.last_verified_at
+
+    if result.codes:
+        put("countries", list(result.codes), "known" if grounded else "inferred", "verified" if grounded else "inferred")
+    if result.groups:
+        put("country_groups", list(result.groups), result.groups_status or "unknown", "inferred")
+
+
+def has_country_fields(scholarship: Scholarship) -> bool:
+    """True when a country value of any kind is already stored for the record (the column or a 004 country field)."""
+    return bool(scholarship.country) or any(f.key in ("countries", "country_groups") for f in scholarship.fields)
 
 
 def _upsert_field(
@@ -304,8 +359,23 @@ def _upsert_field(
     field.last_verified_at = now
 
 
+def field_row(db: Session, scholarship_id: uuid.UUID, key: str) -> ScholarshipField | None:
+    """The `scholarship_fields` row of one key, or None."""
+    return _field(db, scholarship_id, key)
+
+
+def confirmed_monitored_keys(db: Session, scholarship_id: uuid.UUID) -> frozenset[str]:
+    """The monitored fields whose stored value came from an official-page confirmation (a verified row with its grounded
+    evidence snippet). Only the deadline is stored that way today (004 FR-VERIFY-10)."""
+    row = _field(db, scholarship_id, "deadline")
+    if row is not None and row.confidence == "verified" and (row.evidence_snippet or "").strip():
+        return frozenset({"deadline"})
+    return frozenset()
+
+
 def store_confirmed_facts(
-    db: Session, scholarship_id: uuid.UUID, grounded: "GroundedPage", *, source_id: uuid.UUID | None, now: datetime
+    db: Session, scholarship_id: uuid.UUID, grounded: "GroundedPage", *, source_id: uuid.UUID | None, now: datetime,
+    deadline_resolution=None,
 ) -> None:
     """Write the GROUNDED facts of one official page, each with its evidence snippet (FR-VERIFY-9). An ungrounded fact is
     never written, so a known value is never replaced by an unknown one; a grounded requirement replaces a stored one of
@@ -315,7 +385,20 @@ def store_confirmed_facts(
     if scholarship is None:
         return
 
-    if grounded.deadline_kind == "date" and grounded.deadline is not None:
+    if (
+        grounded.deadline_kind == "date" and grounded.deadline is not None
+        and deadline_resolution is not None and deadline_resolution.value_status == "conflicting"
+    ):
+        # 004 FR-VERIFY-10: the stored official value and this one are equal in rank: the policy would not pick a side. Both are
+        # kept, the stored date stays, and the record is `conflicting` (so it is not promoted).
+        field = _field(db, scholarship_id, "deadline")
+        if field is None:
+            field = ScholarshipField(scholarship_id=scholarship_id, key="deadline")
+            db.add(field)
+        field.value = [{"source_id": v.source_id, "value": v.value} for v in deadline_resolution.conflicting_values]
+        field.value_status, field.confidence, field.source_id, field.evidence_snippet = "conflicting", "inferred", source_id, None
+        scholarship.verification_status = VerificationStatus.CONFLICTING
+    elif grounded.deadline_kind == "date" and grounded.deadline is not None:
         scholarship.deadline = grounded.deadline
         _upsert_field(db, scholarship, "deadline", grounded.deadline.isoformat(), "known", grounded.deadline_snippet, source_id, now)
         stale = _field(db, scholarship_id, "deadline_state")
@@ -355,6 +438,17 @@ def store_confirmed_facts(
         funding.value_status = "known"
         funding.confidence = "verified"
         funding.evidence_snippet = grounded.funding.snippet
+
+    if grounded.closing_snippet:
+        # 004 FR-DATA-3 (SM-01): an explicit closing sentence re-found in the page. The lifecycle follows the existing rule
+        # (`compute_lifecycle_status`: closing_status `closed` gives `closed`). Never from a failure path: this runs only after
+        # a successful fetch, extraction and grounding.
+        scholarship.closing_status = "closed"
+        scholarship.lifecycle_status = LifecycleStatus.CLOSED
+        _upsert_field(db, scholarship, "closing_evidence", grounded.closing_snippet, "known", grounded.closing_snippet, source_id, now)
+
+    if grounded.countries is not None and grounded.countries.codes:
+        set_country(scholarship, grounded.countries, source_id=source_id, grounded=True, now=now)  # replaces a legacy column value
 
     scholarship.last_verified_at = now
     db.commit()

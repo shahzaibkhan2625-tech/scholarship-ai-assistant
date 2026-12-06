@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Callable
 
+from app.core.names import name_key
 from app.tools.embed import embed_query
 
 __all__ = ["DedupDecision", "DedupCandidate", "DedupResult", "find_duplicate"]
@@ -35,6 +36,8 @@ class DedupCandidate:
     university: str | None = None
     intake: str | None = None
     text: str | None = None  # descriptive text used for the vector-similarity fallback
+    provider: str | None = None  # 004: with university and intake absent, (name, provider) is the key
+    source_ids: frozenset[str] = frozenset()  # 004: the sources that listed it; a bare name only matches within a source
 
 
 @dataclass(frozen=True)
@@ -46,11 +49,27 @@ class DedupResult:
 
 
 def _dedup_key(candidate: DedupCandidate) -> tuple[str, str, str]:
-    return (
-        (candidate.name or "").strip().lower(),
-        (candidate.university or "").strip().lower(),
-        (candidate.intake or "").strip().lower(),
-    )
+    return (name_key(candidate.name), name_key(candidate.university), name_key(candidate.intake))
+
+
+def _deterministic_match(candidate: DedupCandidate, row: DedupCandidate) -> str | None:
+    """The reason `row` is the same scholarship as `candidate`, or None. 004 FR-DATA-4: name, university and intake when all
+    are present (as before, only normalised harder); with university and intake both absent, (name, provider) when both
+    carry a provider, otherwise the name within the same source. A different provider never matches. Nothing is guessed."""
+    candidate_key, row_key = _dedup_key(candidate), _dedup_key(row)
+    name = candidate_key[0]
+    if not name or name != row_key[0]:
+        return None
+    if all(candidate_key):
+        return "deterministic key match (name+university+intake)" if row_key == candidate_key else None
+    if candidate.university or candidate.intake or row.university or row.intake:
+        return None  # a partly described record is compared by similarity, never by a guessed key
+    candidate_provider, row_provider = name_key(candidate.provider), name_key(row.provider)
+    if candidate_provider and row_provider:
+        return "deterministic key match (name+provider)" if candidate_provider == row_provider else None
+    if candidate.source_ids and row.source_ids and candidate.source_ids & row.source_ids:
+        return "deterministic key match (name within the same source)"
+    return None
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -69,15 +88,10 @@ def find_duplicate(
     similarity_threshold: float = _DEFAULT_SIMILARITY_THRESHOLD,
     embed: Callable[[str], list[float]] = embed_query,
 ) -> DedupResult:
-    candidate_key = _dedup_key(candidate)
-    if all(candidate_key):
-        for row in existing:
-            if _dedup_key(row) == candidate_key:
-                return DedupResult(
-                    decision=DedupDecision.MERGE_WITH_EXISTING,
-                    matched_id=row.id,
-                    reason="deterministic key match (name+university+intake)",
-                )
+    for row in existing:
+        reason = _deterministic_match(candidate, row)
+        if reason is not None:
+            return DedupResult(decision=DedupDecision.MERGE_WITH_EXISTING, matched_id=row.id, reason=reason)
 
     comparable_existing = [row for row in existing if row.text]
     if candidate.text is None or not comparable_existing:

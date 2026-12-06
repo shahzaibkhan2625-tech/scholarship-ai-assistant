@@ -52,6 +52,11 @@ Respond with ONLY a JSON object (no markdown, no commentary) matching exactly th
     "confidence": one of "verified", "inferred", "unknown"
   }
 }
+"country" is the HOST (study) country: the country where the scholarship holder will study or where the programme is
+held, as a country name, or several names separated by commas when the page names several host countries. It is NOT
+the nationality of the applicants: never put eligible nationalities in "country"; put each eligible nationality (or
+group of nationalities) in "requirements" with category "nationality". Use null when the page does not say where the
+scholarship is held.
 If the page text does not state a field, use null and value_status "unknown" — never invent a
 value. "value_status" MUST be "known" only when the page text explicitly states that value.
 Every "evidence" value MUST be a verbatim quote: characters copied exactly from the page text, never reworded,

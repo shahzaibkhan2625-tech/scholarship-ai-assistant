@@ -102,10 +102,27 @@ class _Listing:
 _fetch_counter = itertools.count(1)
 
 
-def _fetcher(url):
-    # A new page body on every fetch: these runs model a listing that changes between runs (003: an identical
-    # body would be skipped as unchanged and never extracted).
-    return FetchResult(url=url, success=True, status_code=200, html=f"<html>listing {next(_fetch_counter)}</html>")
+_DEGREE_WORDS = {"BS": "bachelor", "MS": "master", "PhD": "PhD"}
+
+
+def listing_page(candidates, number) -> str:
+    """A listing page that STATES what its candidates say (004 P4-LD-3: a monitored change counts only when the page states the
+    new value), and differs on every fetch (003: an identical body would be skipped as unchanged)."""
+    rows = [f"listing {number}"]
+    for c in candidates:
+        rows.append(
+            f"{c.name} {c.deadline or ''} {_DEGREE_WORDS.get(c.degree_level or '', c.degree_level or '')} "
+            f"{(c.funding_status or '').replace('_', ' ')}"
+        )
+    return "<html><body>" + "".join(f"<p>{row}</p>" for row in rows) + "</body></html>"
+
+
+def _fetcher_for(listing):
+    def _fetcher(url):
+        candidates = listing.by_host.get(urlparse(url).hostname, [])
+        return FetchResult(url=url, success=True, status_code=200, html=listing_page(candidates, next(_fetch_counter)))
+
+    return _fetcher
 
 
 def build_monitor_env(db_session_factory, monkeypatch):
@@ -155,7 +172,7 @@ def build_monitor_env(db_session_factory, monkeypatch):
             moment = clock["start"] + timedelta(hours=25 * clock["runs"])
             kwargs["now"] = lambda: moment
         return run_source_monitor(
-            session, trigger=MonitoringTrigger.MANUAL, fetch=_fetcher, extract_listing=e.listing,
+            session, trigger=MonitoringTrigger.MANUAL, fetch=_fetcher_for(e.listing), extract_listing=e.listing,
             sleep=lambda _d: None, **kwargs,
         )
 

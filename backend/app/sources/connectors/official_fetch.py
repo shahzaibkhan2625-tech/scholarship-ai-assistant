@@ -58,7 +58,7 @@ from app.services.lifecycle import DEFAULT_FRESHNESS_WINDOW_DAYS
 from app.sources.retry_policy import DEFAULT_MAX_ATTEMPTS, run_with_retry
 from app.tools.detect_candidate_links import find_candidate_links
 from app.tools import rule_extract
-from app.tools.extract_listing import ExtractListingOutput, extract_listing_from_page
+from app.tools.extract_listing import ExtractListingOutput, clean_html_to_text, extract_listing_from_page
 from app.tools.web_fetch import FetchResult, fetch_url
 
 logger = logging.getLogger(__name__)
@@ -306,6 +306,8 @@ class ListingExtractionResult:
     accepted_count: int | None = None
     # 003: when a deferred check may be tried again.
     retry_at: datetime | None = None
+    # 004 FR-DATA-6: the cleaned text of the listing page the candidates were extracted from; "ok" only.
+    page_text: str | None = None
 
 
 # 003: helpers for the unchanged-page skip (state transitions: data-model.md, source_check_state).
@@ -675,4 +677,5 @@ def fetch_and_extract_listing(
         fetched_url=url,
         used_homepage_fallback=used_homepage_fallback,
         accepted_count=extraction.accepted_count,
+        page_text=clean_html_to_text(fetch_result.content or ""),
     )

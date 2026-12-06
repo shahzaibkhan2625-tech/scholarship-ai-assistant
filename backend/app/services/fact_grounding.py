@@ -21,6 +21,8 @@ from datetime import date
 from typing import Any
 
 from app.core.config import settings
+from app.data.reference.countries import COUNTRIES, lookup_alias
+from app.services.country import CountryResult, country_parts, normalize_country_value
 from app.tools.extract_requirements import ExtractedFundingDetails, ExtractedRequirement, ExtractedScholarshipData
 from app.tools.ground_check import ground_check
 
@@ -84,6 +86,7 @@ class GroundedPage:
     funding: GroundedFunding | None = None
     closing_snippet: str | None = None
     eligibility_grounded_count: int = 0
+    countries: CountryResult | None = None  # host countries, only when every one is named on the page (004 R-4)
 
 
 def _normalize(text: str) -> str:
@@ -206,6 +209,25 @@ def _ground_deadline(page_text: str, extracted: ExtractedScholarshipData) -> tup
     return None, None, None
 
 
+def _ground_countries(page_text: str, raw: str | None) -> CountryResult | None:
+    """The extracted host countries, kept only when EVERY recognised country is named on the page (its own text or its official
+    name, as whole words). A partly grounded list is not stored; group names are never grounded (they are not countries)."""
+    if not raw:
+        return None
+    result = normalize_country_value(raw, grounded=True)
+    if not result.codes:
+        return None
+    page = _normalize(page_text)
+    for part in country_parts(raw):
+        code = lookup_alias(part)
+        if code is None:
+            continue
+        names = {_normalize(part), _normalize(COUNTRIES[code])}
+        if not any(re.search(rf"(?<![a-z0-9]){re.escape(n)}(?![a-z0-9])", page) for n in names):
+            return None
+    return CountryResult(codes=result.codes, value_status="known", groups=[], groups_status=None)
+
+
 def ground_facts(page_text: str, extracted: ExtractedScholarshipData, *, max_input_chars: int | None = None) -> GroundedPage:
     """Ground every fact of `extracted` against `page_text` (the text the extractor was given)."""
     limit = settings.confirm_model_input_chars if max_input_chars is None else max_input_chars
@@ -220,5 +242,6 @@ def ground_facts(page_text: str, extracted: ExtractedScholarshipData, *, max_inp
         requirements=requirements,
         funding=_ground_funding(page_text, extracted.funding_details),
         closing_snippet=_snippet(closing) if quote_is_grounded(closing, page_text) and closing else None,
+        countries=_ground_countries(page_text, extracted.country),
         eligibility_grounded_count=sum(1 for r in requirements if r.grounded and r.value_status == "known" and r.category in ELIGIBILITY_CATEGORIES),
     )

@@ -7,11 +7,12 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select, update
 
-from app.data.repositories import alert_repo, scholarship_repo
+from app.data.repositories import alert_repo, profile_repo, scholarship_repo
 from app.models.alert import Alert
 from app.models.match import Match
 from app.models.monitoring import MonitoringStatus
 from app.models.scholarship import LifecycleStatus, ScholarshipField
+from app.services.matching import match_scholarship
 from tests.alert_helpers import FUTURE, FUTURE_2, PAST, FakeChannel, build_monitor_env, cand
 
 
@@ -49,12 +50,15 @@ def test_full_catch_it_and_tell_me_loop(env):
     alpha, beta = env.name("Alpha"), env.name("Beta")
 
     # Baseline: Alpha is stored with a deadline that has already passed. Alerts are
-    # switched off for this run, but re-matching still happens (FR-ALERT-5), which
-    # gives the owner a prior (failing) match for Alpha.
+    # switched off for this run (FR-ALERT-5: the re-match still runs, delivery is suppressed). 004 AL-11: a re-match that
+    # sends no alert keeps no `matches` row, so the owner's prior (failing) match for Alpha is an on-demand one, as when
+    # a student checks the record before it changes.
     alert_repo.upsert_preferences(env.session, owner.id, in_app_enabled=False, email_enabled=False)
     env.listing.by_host[source.domain] = [cand(alpha, deadline=PAST)]
     _run(env)
     assert _alerts(env, owner) == []
+    stored_alpha = scholarship_repo.find_by_name(env.session, alpha)[0]
+    match_scholarship(env.session, owner.id, profile_repo.get_by_user_id(env.session, owner.id), stored_alpha)
     alert_repo.upsert_preferences(env.session, owner.id, in_app_enabled=True, email_enabled=True)
 
     # One run: Alpha's deadline moves into the future (changed -> EXPIRED lifts to UPDATED) and

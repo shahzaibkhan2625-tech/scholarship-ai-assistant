@@ -23,6 +23,7 @@ from app.models.requirement import Requirement, RequirementCategory
 from app.models.scholarship import DegreeLevel, FundingStatus, Scholarship, VerificationStatus
 from app.rag.embed import ingest_html_page
 from app.rag.loaders import load_html
+from app.services.country import normalize_country_value
 from app.services.fact_grounding import ground_facts
 from app.schemas.match import FetchFailure, UrlMatchResult
 from app.services.hard_constraints import evaluate_hard_constraints
@@ -96,10 +97,11 @@ def _persist_scholarship_node(state: UrlMatchState) -> dict:
     # it against the page. Each fact's label is now set by the deterministic grounding check against the page text the
     # extractor saw: `verified` only when its quote is re-found there, else `inferred`; `unknown` when there is no quote.
     grounded = ground_facts(state.get("page_text") or "", extracted)
+    country_result = normalize_country_value(extracted.country)  # 004 R-4: host country codes, not the model's raw string
     scholarship = Scholarship(
         name=extracted.name,
         provider=extracted.provider,
-        country=extracted.country,
+        country=country_result.column,
         field=extracted.field,
         degree_level=_coerce_enum(DegreeLevel, extracted.degree_level),
         funding_status=_coerce_enum(FundingStatus, extracted.funding_status, default=FundingStatus.UNKNOWN),
@@ -108,6 +110,7 @@ def _persist_scholarship_node(state: UrlMatchState) -> dict:
         deadline=_parse_date(extracted.deadline),
         verification_status=VerificationStatus.UNVERIFIED,
     )
+    scholarship_repo.set_country(scholarship, country_result)
     for req, fact in zip(extracted.requirements, grounded.requirements):
         scholarship.requirements.append(
             Requirement(

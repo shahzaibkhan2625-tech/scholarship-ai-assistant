@@ -82,7 +82,10 @@ def _verdict(*hard):
 def test_new_scholarship_alerts_only_on_favorable_verdicts():
     likely = _verdict(("deadline", "pass"))
     assert alerts.decide_alert(ChangeEvent(None, "new", ()), None, likely)["kind"] == "new_match"
-    assert alerts.decide_alert(ChangeEvent(None, "new", ()), None, _verdict(("deadline", "unknown"))) is None
+    # 004 AL-07: a record whose ONLY unknown hard criterion is the deadline now alerts, and says so
+    unknown_deadline = alerts.decide_alert(ChangeEvent(None, "new", ()), None, _verdict(("deadline", "unknown")))
+    assert unknown_deadline["kind"] == "new_match" and unknown_deadline["deadline_unknown"] is True
+    assert alerts.decide_alert(ChangeEvent(None, "new", ()), None, _verdict(("deadline", "unknown"), ("test", "unknown"))) is None
     assert alerts.decide_alert(ChangeEvent(None, "new", ()), None, _verdict(("deadline", "fail"))) is None
 
 
@@ -132,9 +135,9 @@ def test_new_scholarship_creates_one_alert_for_each_eligible_owner(svc):
 def test_non_impacting_change_creates_no_alert_rows(svc):
     owner = svc.owner()
     past = make_scholarship(svc.session, deadline=PAST)
-    unknown = make_scholarship(svc.session, deadline=None)
+    also_past = make_scholarship(svc.session, deadline=PAST)  # (an undated record now alerts: 004 AL-07, tests/api/test_alert_gaps.py)
 
-    summary = svc.process([_new(past), _new(unknown)])
+    summary = svc.process([_new(past), _new(also_past)])
 
     assert svc.rows(owner) == []
     assert summary.alerts_created == 0
@@ -158,7 +161,8 @@ def test_changed_scholarship_only_rematches_owners_with_prior_match_or_applicati
     assert alert.change_summary["kind"] == "eligibility_changed"
     assert alert.change_summary["fields"] == ["deadline"]
     assert svc.rows(applicant) == []  # no baseline + now failing deadline: not favorable
-    assert match_repo.latest_for_user_and_scholarship(svc.session, applicant.id, scholarship.id) is not None
+    # 004 AL-11: a pair that sends no alert writes no match row (it was re-matched, and nothing was kept)
+    assert match_repo.latest_for_user_and_scholarship(svc.session, applicant.id, scholarship.id) is None
     assert match_repo.latest_for_user_and_scholarship(svc.session, stranger.id, scholarship.id) is None
     assert svc.rows(stranger) == []
 
@@ -203,7 +207,8 @@ def test_both_channels_off_means_no_alert_and_no_send_but_rematch_still_runs(svc
 
     assert svc.rows(owner) == []
     assert svc.in_app.calls == [] and svc.email.calls == []
-    assert match_repo.latest_for_user_and_scholarship(svc.session, owner.id, scholarship.id) is not None
+    # 004 AL-11: no alert, so no match row (the re-match itself still ran: nothing was sent because of the preferences)
+    assert match_repo.latest_for_user_and_scholarship(svc.session, owner.id, scholarship.id) is None
 
 
 def test_a_third_channel_can_be_registered_without_touching_generation(svc):
@@ -315,7 +320,7 @@ def test_rematch_cap_stops_generation_without_raising(svc, caplog):
     assert summary.cap_hit is True
     assert summary.alerts_created == 1
     assert len(svc.rows(first)) + len(svc.rows(second)) == 1
-    assert any("cap" in record.message.lower() for record in caplog.records)
+    assert summary.dropped == 1  # 004 AL-13: the pair that was not processed is counted (the monitor logs the run total once)
 
 
 def test_per_owner_failure_is_isolated_and_logged(svc, monkeypatch):
@@ -323,10 +328,10 @@ def test_per_owner_failure_is_isolated_and_logged(svc, monkeypatch):
     scholarship = make_scholarship(svc.session)
     real = alerts.match_scholarship
 
-    def flaky(db, user_id, profile, sch):
+    def flaky(db, user_id, profile, sch, **kwargs):
         if user_id == first.id:
             raise RuntimeError("match exploded")
-        return real(db, user_id, profile, sch)
+        return real(db, user_id, profile, sch, **kwargs)
 
     monkeypatch.setattr(alerts, "match_scholarship", flaky)
 

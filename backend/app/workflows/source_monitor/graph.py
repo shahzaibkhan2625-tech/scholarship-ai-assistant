@@ -78,6 +78,7 @@ from app.core import metrics
 from app.core.config import settings
 from app.core.llm_gate import LlmError, LlmPriorityMissing, Priority, llm_priority
 from app.core.logging import bind_log_context, log_context, reset_log_context
+from app.core.names import name_key
 from app.data.repositories import (
     candidate_validation_repo,
     check_state_repo,
@@ -93,11 +94,12 @@ from app.scheduling.locks import source_lock
 from app.services import alerts as alerts_service
 from app.services import cadence
 from app.services import candidate_validation as candidate_validation_service
+from app.services import field_authority as field_authority_service
 from app.services import lifecycle as lifecycle_service
 from app.services import verification as verification_service
 from app.services.alerts import ChangeEvent, NotificationChannel, RematchBudget
 from app.services.lifecycle import FetchOutcome, ListedState
-from app.services.listing_diff import diff_listing_fields
+from app.services.listing_diff import diff_listing_fields, split_changes
 from app.sources.connectors.official_fetch import (
     FAILURE_FETCH_ERROR,
     ListingExtractionResult,
@@ -125,6 +127,7 @@ class _Counters:
     changes: int = 0
     skipped: int = 0  # 003: checks skipped as unchanged
     deferred: int = 0  # 003: checks deferred (back-off or budget)
+    alerts_dropped: int = 0  # 004 AL-13: owner x event pairs the re-match cap left unprocessed
 
 
 @dataclass
@@ -168,8 +171,8 @@ def _sanitize_candidate(candidate: dict) -> tuple[dict, list[str]]:
 
 
 def _normalized_name(name: str) -> str:
-    # Same normalization as scholarship_repo.find_by_name (strip + lower).
-    return name.strip().lower()
+    # 004: the one shared name key (core.names), the same as scholarship_repo.find_by_name and dedup.
+    return name_key(name)
 
 
 def _recency(scholarship: Scholarship) -> datetime:
@@ -270,6 +273,7 @@ def _detect_changes(
     stored: list[Scholarship],
     stats: _SourceStats,
     now: datetime | None = None,
+    retry_sleep: Callable[[float], None] | None = None,
 ) -> tuple[set[uuid.UUID], set[str]]:
     """T179. Returns (grounded-and-seen scholarship ids, normalized names seen
     in the listing)."""
@@ -297,17 +301,27 @@ def _detect_changes(
                 source_url=f"https://{source.domain}",
                 raw=candidate,
                 official_source_confirmed=False,
+                retry_sleep=retry_sleep,
             )
             created = state.get("scholarship")
             if created is None:
                 continue  # ingestion already logged the failure; never silently dropped
             by_name[key] = created  # a duplicate name later in this listing is then "matched"
             seen_ids.add(created.id)
-            stats.changes += 1
-            stats.events.append(ChangeEvent(scholarship_id=created.id, kind="new"))
+            if state.get("created"):  # 004 SM-08: a record ingestion merged into an existing one is not a new record
+                stats.changes += 1
+                stats.events.append(ChangeEvent(scholarship_id=created.id, kind="new"))
             continue
 
-        changed_fields = diff_listing_fields(match, candidate)
+        # 004 FR-VERIFY-10: a field whose stored value came from an official-page confirmation is not overwritten by a
+        # listing value; the unchanged policy decides (official beats the listing) and the listing change is dropped.
+        changed_fields, ungrounded = split_changes(
+            match, candidate, protected=_confirmed_fields_that_win(db, match, candidate, now), page_text=result.page_text
+        )
+        if ungrounded:
+            # 004 P4-LD-3: a listing value the page does not state is no event, never overwrites a stored value, and is logged
+            logger.info("monitored field change not found in the page; ignored: %s", sorted(ungrounded))
+            candidate = {k: v for k, v in candidate.items() if k not in ungrounded}
         changed = bool(changed_fields)
         if changed:
             state = run_ingestion(
@@ -317,6 +331,7 @@ def _detect_changes(
                 raw=candidate,
                 official_source_confirmed=False,
                 existing_scholarship_id=match.id,
+                retry_sleep=retry_sleep,
             )
             if state.get("error"):
                 continue  # logged by ingestion; no lifecycle write on a failed update
@@ -335,6 +350,22 @@ def _detect_changes(
             stats.changes += 1
 
     return seen_ids, listed_names
+
+
+def _confirmed_fields_that_win(db: Session, scholarship: Scholarship, candidate: dict, now: datetime | None) -> frozenset[str]:
+    """Monitored fields whose confirmed stored value the conflict policy keeps against the listing's value."""
+    keep: set[str] = set()
+    for key in scholarship_repo.confirmed_monitored_keys(db, scholarship.id):
+        listing_value = diff_listing_fields(scholarship, candidate).get(key)
+        if listing_value is None:
+            continue
+        stored_field = scholarship_repo.field_row(db, scholarship.id, key)
+        stored_at = stored_field.last_verified_at or scholarship.last_verified_at or scholarship.retrieved_at
+        if field_authority_service.listing_loses_to_confirmed(
+            stored_value=getattr(scholarship, key), stored_at=stored_at, listing_value=listing_value, listing_at=now or _utcnow()
+        ):
+            keep.add(key)
+    return frozenset(keep)
 
 
 def _failure_outcome(failure_kind: str | None) -> FetchOutcome:
@@ -387,6 +418,35 @@ def _stale_sweep(
             )
 
         _write_lifecycle(db, scholarship, lifecycle_service.evaluate_freshness(scholarship, source, now))
+
+
+def expire_by_deadline(db: Session, source: SourceRegistry, now: datetime) -> int:
+    """004 FR-DATA-3 (audit SM-02, LF-02, V-10): the deterministic deadline sweep. A stored record of this source whose
+    deadline has passed becomes `expired` by the existing rule (`compute_lifecycle_status`), written through
+    `_write_lifecycle`. Records without a deadline are untouched; `closed` and `expired` are terminal and never overwritten;
+    `source_unavailable` is passed to the rule as such, so it is left as it is. Called only after a successful check of the
+    source (never from a failure or deferral path): a failed fetch or a provider failure never expires anything. Returns the
+    number of records expired."""
+    expired = 0
+    for scholarship in scholarship_repo.list_for_source(db, source.id):
+        if scholarship.deadline is None or scholarship.lifecycle_status in (LifecycleStatus.CLOSED, LifecycleStatus.EXPIRED):
+            continue
+        status = verification_service.compute_lifecycle_status(
+            verification_service.VerificationInput(
+                retrieved_at=scholarship.retrieved_at,
+                last_verified_at=scholarship.last_verified_at,
+                deadline=scholarship.deadline,
+                official_source_confirmed=False,
+                closing_status=scholarship.closing_status,
+                source_unavailable=scholarship.lifecycle_status == LifecycleStatus.SOURCE_UNAVAILABLE,
+                now=now,
+            )
+        )
+        if status == LifecycleStatus.EXPIRED and _write_lifecycle(db, scholarship, status):
+            expired += 1
+    if expired:
+        logger.info("deadline sweep expired %d record(s)", expired)
+    return expired
 
 
 def _apply_health_transition(db: Session, source_id: uuid.UUID, *, success: bool) -> None:
@@ -490,6 +550,7 @@ def _monitor_one_source(
             stats.skipped, stats.fetch_status = True, "ok"
             source_repo.touch_source_check(db, source_id, success=True, now=clock())
             _apply_health_transition(db, source_id, success=True)
+            expire_by_deadline(db, source, clock())  # a time-based rule needs no new page
             return True
         if result.status == "deferred":
             # The extraction was not attempted (back-off for an unextractable page, or the budget). Neither
@@ -506,10 +567,15 @@ def _monitor_one_source(
         listed_names: set[str] = set()
         if success:
             stored = scholarship_repo.list_for_source(db, source_id)
-            seen_ids, listed_names = _detect_changes(db, source, result, stored, stats, now)
+            # 004 FR-DATA-5: a scheduled run really waits between ingestion retries (an injected `sleep` is the test seam)
+            seen_ids, listed_names = _detect_changes(
+                db, source, result, stored, stats, now, retry_sleep=sleep if sleep is not None else time.sleep
+            )
             scholarship_repo.mark_seen_verified(db, seen_ids, now)  # D4, before the sweep
 
         _stale_sweep(db, source, result, listed_names=listed_names, baseline=baseline, now=now, stats=stats)
+        if success:
+            expire_by_deadline(db, source, now)
         return True
 
 
@@ -519,8 +585,10 @@ def _alert_step(
     stats: _SourceStats,
     budget: RematchBudget,
     channels: Mapping[str, NotificationChannel] | None,
-) -> None:
-    """US2 re-match/alert for one source's stored changes (ADR-0007).
+) -> int:
+    """US2 re-match/alert for one source's stored changes (ADR-0007). Returns the number of owner x event pairs the cap left
+    unprocessed (004 AL-13).
+
 
     Deliberately called AFTER `_monitor_one_source` has returned, i.e. outside
     `source_lock`: the lock is a transaction on its own connection against a
@@ -531,12 +599,13 @@ def _alert_step(
     can never undo the already-committed change.
     """
     if not stats.events:
-        return
+        return 0
     try:
-        alerts_service.process_changes(db, run.id, stats.events, budget=budget, channels=channels)
+        return alerts_service.process_changes(db, run.id, stats.events, budget=budget, channels=channels).dropped
     except Exception:  # noqa: BLE001 - alerting must never fail the run or the stored change
         logger.exception("alert step failed for run %s; stored changes are unaffected", run.id)
         db.rollback()
+        return 0
 
 
 # A deferral, a spent quota or an outage will refuse every remaining candidate too; a page-level parse
@@ -674,7 +743,7 @@ def _run_source_monitor(
                     _record_crashed_check(db, run, source_id, exc)
                 if not processed:
                     continue
-                _alert_step(db, run, stats, budget, alert_channels)
+                counters.alerts_dropped += _alert_step(db, run, stats, budget, alert_channels) or 0
                 counters.processed += 1
                 counters.failed += 1 if stats.fetch_failed else 0
                 counters.changes += stats.changes
@@ -695,6 +764,7 @@ def _run_source_monitor(
                     changes_detected=counters.changes,
                     sources_skipped=counters.skipped,
                     sources_deferred=counters.deferred,
+                    alerts_dropped=counters.alerts_dropped,
                 )
         _validate_candidates_step(db, validator, now or _utcnow)
         monitoring_repo.finish_run(
@@ -706,7 +776,13 @@ def _run_source_monitor(
             changes_detected=counters.changes,
             sources_skipped=counters.skipped,
             sources_deferred=counters.deferred,
+            alerts_dropped=counters.alerts_dropped,
         )
+        if counters.alerts_dropped:
+            logger.warning(
+                "alert re-match cap (%d owner x event pairs) reached: %d pair(s) dropped this run, no retry queue",
+                budget.limit, counters.alerts_dropped,
+            )
         finished = True
     finally:
         try:

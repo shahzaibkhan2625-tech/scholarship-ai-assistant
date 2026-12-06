@@ -36,6 +36,7 @@ from app.services.candidate_validation import validate_candidate as _real_valida
 from app.services.classify import ClassifiedScholarshipFields
 from app.tools.extract_listing import ExtractedListingCandidate, ExtractListingOutput
 from app.tools.web_fetch import FetchResult
+from tests.alert_helpers import listing_page
 from app.workflows.source_monitor import graph as monitor_graph
 from app.workflows.source_monitor.graph import run_source_monitor
 
@@ -68,6 +69,7 @@ class _Listing:
 
 class _Fetcher:
     def __init__(self):
+        self.listing = None  # set by the env: the page states what the scripted candidates say (004 P4-LD-3)
         self.failing_hosts: set[str] = set()
         self.calls: list[str] = []
         self.on_call = None
@@ -81,7 +83,8 @@ class _Fetcher:
         # 003: the page text differs on every call, so each run is an extraction (a changed page). These
         # tests exercise the monitor's change detection, which runs only after an extraction; the
         # unchanged-page skip has its own tests (test_source_monitor_unchanged.py).
-        return FetchResult(url=url, success=True, status_code=200, html=f"<html>listing {len(self.calls)}</html>")
+        candidates = self.listing.by_host.get(urlparse(url).hostname, []) if self.listing is not None else []
+        return FetchResult(url=url, success=True, status_code=200, html=listing_page(candidates, len(self.calls)))
 
 
 def _cand(name, **overrides):
@@ -120,6 +123,7 @@ def env(db_session_factory, monkeypatch):
     e = Env()
     e.session, e.filter_calls = session, filter_calls
     e.listing, e.fetcher = _Listing(), _Fetcher()
+    e.fetcher.listing = e.listing
     e.uid = uuid.uuid4().hex[:8]
 
     def make_source(label="s", **overrides):

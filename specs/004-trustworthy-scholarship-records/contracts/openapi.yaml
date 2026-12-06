@@ -411,6 +411,7 @@ components:
         changes_detected: { type: integer }
         sources_skipped: { type: integer, default: 0, description: "003 FR-OBS-3: checks skipped as unchanged" }
         sources_deferred: { type: integer, default: 0, description: "003 FR-OBS-3: checks deferred for budget, pause or back-off" }
+        alerts_dropped: { type: integer, default: 0, description: "004 AL-13: owner x event pairs not alerted because the per-run re-match cap was hit (no retry queue)" }
 
     BudgetRequestType:
       type: object
@@ -570,7 +571,14 @@ components:
         id: { type: string, format: uuid }
         scholarship_id: { type: string, format: uuid }
         match_id: { type: string, format: uuid, nullable: true }
-        change_summary: { type: object }
+        change_summary:
+          type: object
+          additionalProperties: true
+          description: >
+            Free JSON object. `kind` is new_match, eligibility_changed or details_changed; `fields`, `verdict`, `scholarship_name`
+            as before. 004 adds `verification_status` (the record status, always present; FR-VERIFY-6) and, for a new record whose
+            only unknown hard criterion is the deadline, `deadline_unknown: true` (AL-07). A profile edit alone never produces
+            `eligibility_changed` (AL-06).
         channels_requested:
           type: array
           description: >

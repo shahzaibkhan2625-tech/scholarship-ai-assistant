@@ -50,7 +50,7 @@ from app.models.scholarship import Scholarship, VerificationStatus
 from app.models.source import AccessMethod, ScholarshipSource, SourceRegistry, SourceStatus
 from app.rag.embed import ingest_html_page
 from app.rag.loaders import load_html
-from app.services import content_fingerprint
+from app.services import content_fingerprint, field_authority
 from app.services.fact_grounding import ground_facts
 from app.sources.connectors.official_fetch import resolve_fetch_target
 from app.tools.extract_requirements import extract_requirements_from_page
@@ -196,7 +196,9 @@ def _extract(db, record, source, link_url, page_text, html, fingerprint, now, ex
         return True
 
     grounded = ground_facts(page_text, extracted)
-    scholarship_repo.store_confirmed_facts(db, record.id, grounded, source_id=source.id, now=now)
+    scholarship_repo.store_confirmed_facts(
+        db, record.id, grounded, source_id=source.id, now=now, deadline_resolution=_deadline_resolution(db, record, grounded, source, now)
+    )
     _outcome(
         db, record.id, now, state="extracted", attempted=True, official_page_url=link_url, page_fingerprint=fingerprint,
         truncated=grounded.truncated, deadline_kind=grounded.deadline_kind,
@@ -227,6 +229,20 @@ def _index_page(index, html: str, link_url: str, scholarship_id, result: DrainRe
     except Exception as exc:  # noqa: BLE001 - e.g. the vector store is not configured: indexing is best effort
         logger.info("confirmation index failed: %s", type(exc).__name__)
     return False
+
+
+def _deadline_resolution(db, record, grounded, source, now):
+    """The UNCHANGED conflict policy decides a disagreement between the stored deadline and the confirmed one (004 FR-VERIFY-10).
+    A stored value counts as official only when an earlier confirmation stored it with its evidence."""
+    if grounded.deadline_kind != "date" or grounded.deadline is None or record.deadline is None:
+        return None
+    stored_field = scholarship_repo.field_row(db, record.id, "deadline")
+    official = field_authority.came_from_confirmation(stored_field)
+    stored_at = (stored_field.last_verified_at if official and stored_field.last_verified_at else None) or record.retrieved_at
+    return field_authority.resolve_confirmed_vs_stored(
+        stored_value=record.deadline, stored_official=official, stored_at=stored_at,
+        new_value=grounded.deadline, new_at=now, source_id=str(source.id),
+    )
 
 
 def _process_record(db, record, source, links, fetch, sleep, extract, index, now, result: DrainResult) -> bool:

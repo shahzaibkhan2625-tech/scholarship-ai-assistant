@@ -5,6 +5,8 @@ page text). `dry-run` is HTTP only: no provider request and no write; per source
 findable page and how many do not, by reason class. `run --limit N` is the same code path as the scheduler step, inside the
 gate under the backfill class. Only the network, the provider client, the gate and Qdrant are fake."""
 
+import re
+
 import pytest
 
 from app.core import llm_gate
@@ -40,7 +42,7 @@ def _wire(world, monkeypatch):
 def _no_leaks(world, text: str) -> None:
     assert world.host not in text and "https://" not in text and "http://" not in text
     for record in world.records:
-        assert record.name not in text and world.slug(record) not in text
+        assert record.name not in text and not re.search(rf"{re.escape(world.slug(record))}", text.replace(world.host, ""))
     assert "GPA" not in text and "Eligibility" not in text  # no page text
 
 
@@ -122,7 +124,7 @@ def test_dry_run_prints_per_source_counts_by_reason_class(session, monkeypatch, 
 def _no_leaks_except_domain(world, text: str) -> None:
     assert "https://" not in text and "http://" not in text
     for record in world.records:
-        assert record.name not in text and world.slug(record) not in text
+        assert record.name not in text and not re.search(rf"{re.escape(world.slug(record))}", text.replace(world.host, ""))
 
 
 def test_dry_run_reports_an_unreachable_listing(session, monkeypatch, capsys):

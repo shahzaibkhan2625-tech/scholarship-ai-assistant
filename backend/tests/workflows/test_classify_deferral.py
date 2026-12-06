@@ -192,7 +192,7 @@ def test_discovery_with_a_working_provider_queues_nothing(db, provider):
     source = _source(db)
     _discover(db, source)
     rows = _stored(db)
-    assert len(rows) == 1 and rows[0].country == "Germany"
+    assert len(rows) == 1 and rows[0].country == "DE"  # 004 R-4: the host country is stored as its ISO code
     assert [q for q in _queue_rows(db) if q.scholarship_id == rows[0].id] == []
 
 

@@ -16,8 +16,9 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.core.llm_gate import Priority, llm_priority
-from app.data.repositories import classify_pending_repo
+from app.data.repositories import classify_pending_repo, scholarship_repo
 from app.models.scholarship import DegreeLevel, FundingStatus, Scholarship, ScholarshipField
+from app.services.country import normalize_country_value
 from app.tools.classify import ClassificationResult
 from app.tools.classify import classify as classify_tool
 
@@ -60,8 +61,8 @@ def _fill_unknown(scholarship: Scholarship, result: ClassificationResult) -> Non
         scholarship.degree_level = _coerce(DegreeLevel, result.degree_level.value)
     if scholarship.funding_status == FundingStatus.UNKNOWN:
         scholarship.funding_status = _coerce(FundingStatus, result.funding_type.value) or FundingStatus.UNKNOWN
-    if not scholarship.country and result.country.value:
-        scholarship.country = result.country.value
+    if result.country.value and not scholarship_repo.has_country_fields(scholarship):  # 004 R-4: only an UNKNOWN country
+        scholarship_repo.set_country(scholarship, normalize_country_value(result.country.value))
     if not scholarship.field and result.field.value:
         scholarship.field = result.field.value
     has_provider_type = any(f.key == "provider_type" for f in scholarship.fields)

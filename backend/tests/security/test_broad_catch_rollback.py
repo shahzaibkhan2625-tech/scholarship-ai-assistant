@@ -31,6 +31,7 @@ ALLOW_LIST = {
     "app/services/candidate_validation.py:_extractability": "LLM extraction only; no database access in the try body",
     "app/services/llm_budget.py:record_avoided": "write wrapped in `db.begin_nested()`: the savepoint rolls back on error and the caller's transaction stays usable; a full rollback here would discard the caller's work",
     "app/services/llm_budget.py:report_provider_error": "own `with self._session_factory()` block; the session is closed on exit and never reused",
+    "app/services/merge_duplicates.py:_repoint_qdrant": "both try bodies only call the Qdrant client (no Session); the merge itself is already committed before any re-point, and a failed re-point leaves `qdrant_repointed` false for the next run",
     "app/services/record_confirmation.py:_index_page": "vector-store indexing only (rag/embed.py `ingest_html_page`, no Session in the try body); the step's facts and outcome are already committed (`store_confirmed_facts` and `_outcome` commit) before indexing starts, so there is nothing to roll back",
     "app/sources/retry_policy.py:run_with_retry": "generic retry wrapper; the failing callable's owner rolls back (see ingestion _run_stage)",
     "app/tools/classify.py:classify": "LLM call only; no database access",

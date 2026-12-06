@@ -125,7 +125,7 @@ def test_happy_path_is_retrievable_with_correct_status_confidence_lifecycle(db):
     assert reloaded is not None
     assert reloaded.name == "Clean Fixture Scholarship"
     assert reloaded.degree_level == "PhD"
-    assert reloaded.country == "Germany"
+    assert reloaded.country == "DE"  # 004 R-4: the host country is stored as its ISO code
     assert reloaded.lifecycle_status == LifecycleStatus.VERIFIED  # official_source_confirmed=True, freshly retrieved
     assert reloaded.application_fee == "none"  # first-class Scholarship column
 

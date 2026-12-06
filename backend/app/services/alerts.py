@@ -28,7 +28,7 @@ from app.data.repositories import alert_repo, match_repo, profile_repo, scholars
 from app.models.alert import Alert
 from app.models.user import User
 from app.schemas.match import MatchVerdict
-from app.services.matching import match_scholarship
+from app.services.matching import match_scholarship, persist_match, profile_fingerprint
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +180,7 @@ class ProcessSummary:
     skipped_duplicates: int = 0
     errors: int = 0
     cap_hit: bool = False
+    dropped: int = 0  # 004 AL-13: owner x event pairs not processed because the cap was hit
 
 
 # --- decision rule (ADR-0007, D1 + D3) -----------------------------------------------
@@ -194,11 +195,19 @@ def _hard_pairs(items) -> frozenset[tuple[str, str]]:
     return frozenset(pairs)
 
 
-def decide_alert(event: ChangeEvent, prior, verdict: MatchVerdict) -> dict | None:
+def _only_the_deadline_is_unknown(verdict: MatchVerdict) -> bool:
+    """004 AL-07 (BR-06): no hard criterion failed and the only unknown one is the deadline."""
+    results = [(o.criterion, getattr(o.result, "value", o.result)) for o in verdict.hard_constraints]
+    unknown = {criterion for criterion, result in results if result == "unknown"}
+    return unknown == {"deadline"} and all(result != "fail" for _, result in results)
+
+
+def decide_alert(event: ChangeEvent, prior, verdict: MatchVerdict, *, profile_fingerprint: str | None = None) -> dict | None:
     """`change_summary` if this outcome is alert-worthy, else None.
 
     Prior match exists: alert only when the hard-constraint result set changed
-    (deterministic). A verdict change with an unchanged set is soft-preference
+    (deterministic), and only when the prior was made against the same profile (004 AL-06: with a different or missing
+    `profile_fingerprint` the later match is a new baseline and no eligibility alert is sent). A verdict change with an unchanged set is soft-preference
     drift and never alerts; both verdicts are recorded as information.
     No prior match: alert only on a favorable verdict.
     """
@@ -206,6 +215,8 @@ def decide_alert(event: ChangeEvent, prior, verdict: MatchVerdict) -> dict | Non
     base = {"fields": list(event.fields), "verdict": new_verdict}
 
     if prior is not None:
+        if profile_fingerprint is not None and getattr(prior, "profile_fingerprint", None) != profile_fingerprint:
+            return None
         before, after = _hard_pairs(prior.hard_constraints), _hard_pairs(verdict.hard_constraints)
         if before == after:
             return None
@@ -218,9 +229,13 @@ def decide_alert(event: ChangeEvent, prior, verdict: MatchVerdict) -> dict | Non
             "hard_constraints_changed": differing,
         }
 
-    if new_verdict not in _FAVORABLE:
-        return None
-    return {"kind": "new_match" if event.kind == "new" else "details_changed", **base}
+    kind = "new_match" if event.kind == "new" else "details_changed"
+    if new_verdict in _FAVORABLE:
+        return {"kind": kind, **base}
+    if new_verdict == "unknown_requires_verification" and _only_the_deadline_is_unknown(verdict):
+        # 004 AL-07 (OQ-3): a record only known from a listing has no deadline yet; say so, and show its status (added by the caller).
+        return {"kind": kind, **base, "deadline_unknown": True}
+    return None
 
 
 # --- dispatch ---------------------------------------------------------------------------
@@ -270,20 +285,27 @@ def _process_owner(
     if profile is None:
         return False
 
-    # Read the baseline BEFORE re-matching: match_scholarship appends a new row.
+    # Read the baseline BEFORE re-matching. 004 AL-11: the alert path evaluates without writing a row; a `matches` row is
+    # written only when an alert follows, or when the profile changed since the prior match (AL-06: a new baseline).
     prior = match_repo.latest_for_user_and_scholarship(db, user_id, scholarship.id)
-    verdict = match_scholarship(db, user_id, profile, scholarship)
+    fingerprint = profile_fingerprint(profile)
+    verdict = match_scholarship(db, user_id, profile, scholarship, persist=False)
+    new_baseline = prior is not None and getattr(prior, "profile_fingerprint", None) != fingerprint
 
-    summary = decide_alert(event, prior, verdict)
+    summary = decide_alert(event, prior, verdict, profile_fingerprint=fingerprint)
     if summary is None:
+        if new_baseline:
+            persist_match(db, user_id, verdict, fingerprint)
         return False
 
     preferences = alert_repo.get_preferences(db, user_id)
     requested = [name for name in channels if _enabled(preferences, name)]
-    if not requested:  # FR-ALERT-5: re-match already ran; only delivery is suppressed
+    if not requested:  # FR-ALERT-5: delivery is suppressed (and, with no alert, no row is written)
+        if new_baseline:
+            persist_match(db, user_id, verdict, fingerprint)
         return False
 
-    latest = match_repo.latest_for_user_and_scholarship(db, user_id, scholarship.id)
+    latest = persist_match(db, user_id, verdict, fingerprint)
     alert = alert_repo.create(
         db,
         Alert(
@@ -322,11 +344,12 @@ def process_changes(
     channels = channels if channels is not None else default_channels()
     summary = ProcessSummary()
 
-    for event in events:
+    for position, event in enumerate(events):
         scholarship = scholarship_repo.get_by_id(db, event.scholarship_id)
         if scholarship is None:
             continue
-        for user_id in _owners_for(db, event):
+        owners = _owners_for(db, event)
+        for user_id in owners:
             # D6: application-level duplicate check on (user, scholarship, run).
             # NOT race-safe across concurrent runs; adequate only for the
             # current single-run-per-source model (see ADR-0007).
@@ -335,12 +358,13 @@ def process_changes(
                 continue
             if not budget.try_consume():
                 summary.cap_hit = True
-                if not budget.exhaustion_logged:
-                    budget.exhaustion_logged = True
-                    logger.warning(
-                        "alert re-match cap (%d owner x event pairs) reached; no further alerts this run",
-                        budget.limit,
-                    )
+                # 004 AL-13: count the pairs left unprocessed (this one, the rest of this event's owners, every later event's);
+                # the monitor records the run total and logs it once. No retry queue (OQ-4).
+                remaining_owners = owners[owners.index(user_id):]
+                summary.dropped = len(remaining_owners) + sum(
+                    len(_owners_for(db, later)) for later in events[position + 1 :]
+                    if scholarship_repo.get_by_id(db, later.scholarship_id) is not None
+                )
                 return summary
             summary.rematched += 1
             try:

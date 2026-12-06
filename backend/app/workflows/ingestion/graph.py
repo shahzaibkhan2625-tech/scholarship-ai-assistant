@@ -36,6 +36,8 @@ from typing import Any, Callable, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from sqlalchemy import select
+
 from app.data.repositories import classify_pending_repo, scholarship_repo, source_repo
 from app.data.repositories.db import safe_rollback
 from app.models.funding import FundingDetails
@@ -52,6 +54,7 @@ from app.models.source import FetchStatus, ScholarshipSource
 from app.rag.embed import ingest_html_page
 from app.schemas.source import SourceFetchLogCreate
 from app.services import classify as classify_service
+from app.services import country as country_service
 from app.services import conflict_resolution as conflict_service
 from app.services import dedup as dedup_service
 from app.services import listing_diff as listing_diff_service
@@ -98,6 +101,7 @@ class IngestionState(TypedDict, total=False):
     official_source_confirmed: bool
     field_conflicts: dict[str, list]
     existing_scholarship_id: uuid.UUID | None
+    retry_sleep: Callable[[float], None] | None
     normalized_fields: list
     classification: Any
     dedup_result: Any
@@ -105,6 +109,7 @@ class IngestionState(TypedDict, total=False):
     conflict_resolutions: dict[str, Any]
     scholarship: Any
     incomplete_fields: list[str]
+    created: bool  # 004 SM-08: True only when this run inserted a new scholarships row
     error: str | None
     error_stage: str | None
     retryable: bool | None
@@ -124,7 +129,11 @@ def _run_stage(state: IngestionState, stage: str, fn: Callable[[], dict], *, ret
     record."""
 
     if retryable:
-        outcome = run_with_retry(fn, max_attempts=DEFAULT_MAX_ATTEMPTS, sleep=lambda _delay: None)
+        # 004 FR-DATA-5: no sleep unless the caller passes one (the user-facing request thread must never wait); a scheduled
+        # caller passes `time.sleep`, so the policy delays (2 s, 4 s, capped at 8 s) really happen.
+        outcome = run_with_retry(
+            fn, max_attempts=DEFAULT_MAX_ATTEMPTS, sleep=state.get("retry_sleep") or (lambda _delay: None)
+        )
         if outcome.succeeded:
             return outcome.result
         safe_rollback(state["db"])  # a failed retryable stage may have aborted the transaction
@@ -178,6 +187,23 @@ def _classify_node(state: IngestionState) -> dict:
     return _run_stage(state, "classify", _do, retryable=True)
 
 
+# `name` is the match key itself; `country` is stored by the R-4 rules (ISO codes), so a raw listing string is not comparable to it.
+_NOT_COMPARED = frozenset({"name", "country"})
+
+
+def _comparable(value):
+    """A stored column value in the form a raw listing candidate carries it (an ISO date as text, an enum as its value), so
+    `2027-03-01` the date and `"2027-03-01"` the string are the same value and do not look like a disagreement."""
+    if isinstance(value, date):
+        return value.isoformat()
+    return getattr(value, "value", value)
+
+
+def _source_ids_of(db, scholarship_id: uuid.UUID) -> frozenset[str]:
+    rows = db.execute(select(ScholarshipSource.source_id).where(ScholarshipSource.scholarship_id == scholarship_id)).scalars()
+    return frozenset(str(source_id) for source_id in rows)
+
+
 def _db_backed_existing(db, name: str) -> tuple[list[dedup_service.DedupCandidate], dict[str, dict]]:
     """Real, already-persisted rows matching `name` — dedup must be checked
     against what's actually in the DB, not only against whatever snapshot a
@@ -190,10 +216,15 @@ def _db_backed_existing(db, name: str) -> tuple[list[dedup_service.DedupCandidat
         field_rows = scholarship_repo.get_field_rows(db, row.id)
         university = next((fr.value for fr in field_rows if fr.key == "university" and fr.value), None)
         candidates.append(
-            dedup_service.DedupCandidate(id=str(row.id), name=row.name, university=university, intake=row.intake, text=row.name)
+            dedup_service.DedupCandidate(
+                id=str(row.id), name=row.name, university=university, intake=row.intake, text=row.name,
+                provider=row.provider, source_ids=_source_ids_of(db, row.id),
+            )
         )
         fields = {
-            key: getattr(row, key) for key in _SCHOLARSHIP_COLUMN_KEYS if key != "name" and getattr(row, key, None) is not None
+            key: _comparable(getattr(row, key))
+            for key in _SCHOLARSHIP_COLUMN_KEYS
+            if key not in _NOT_COMPARED and getattr(row, key, None) is not None
         }
         for fr in field_rows:
             if fr.value is not None:
@@ -233,6 +264,8 @@ def _dedup_node(state: IngestionState) -> dict:
             university=raw.get("university"),
             intake=raw.get("intake"),
             text=raw.get("name"),
+            provider=raw.get("provider"),
+            source_ids=frozenset({str(state["source_id"])}),
         )
         db_candidates, db_records = _db_backed_existing(state["db"], candidate.name)
         existing = [*db_candidates, *(state.get("existing_candidates") or [])]
@@ -293,7 +326,7 @@ def _derive_field_conflicts_node(state: IngestionState) -> dict:
 
         derived: dict[str, list] = {}
         for key, new_value in raw.items():
-            if new_value is None or key not in existing_fields:
+            if new_value is None or key in _NOT_COMPARED or key not in existing_fields:
                 continue
             existing_value = existing_fields[key]
             if existing_value is None or existing_value == new_value:
@@ -424,7 +457,8 @@ def _apply_monitoring_update(state: IngestionState) -> dict:
 
     now = datetime.now(timezone.utc)
     prior_confidence = "verified" if scholarship.verification_status == VerificationStatus.VERIFIED else "inferred"
-    for key, new_value in listing_diff_service.diff_listing_fields(scholarship, state["raw"]).items():
+    protected = scholarship_repo.confirmed_monitored_keys(db, scholarship.id)  # 004 FR-VERIFY-10: official beats a listing value
+    for key, new_value in listing_diff_service.diff_listing_fields(scholarship, state["raw"], protected=protected).items():
         prior = getattr(scholarship, key)
         scholarship.fields.append(
             ScholarshipField(
@@ -440,7 +474,7 @@ def _apply_monitoring_update(state: IngestionState) -> dict:
         )
         setattr(scholarship, key, new_value)
     db.commit()
-    return {"scholarship": scholarship, "incomplete_fields": []}
+    return {"scholarship": scholarship, "incomplete_fields": [], "created": False}
 
 
 def _store_node(state: IngestionState) -> dict:
@@ -502,7 +536,7 @@ def _store_node(state: IngestionState) -> dict:
                 db,
                 SourceFetchLogCreate(source_id=state["source_id"], status=FetchStatus.OK, retry_count=0, items_found=1),
             )
-            return {"scholarship": matched_scholarship, "incomplete_fields": []}
+            return {"scholarship": matched_scholarship, "incomplete_fields": [], "created": False}
 
         normalized_by_key = {nf.key: nf for nf in state.get("normalized_fields", [])}
         classification = state.get("classification")
@@ -514,10 +548,15 @@ def _store_node(state: IngestionState) -> dict:
             return fallback
 
         degree_level_raw = _column_value("degree_level", classification.degree_level if classification else None)
-        funding_status_raw = _column_value(
-            "funding_status", classification.funding_status if classification else None
-        )
+        # 004 FR-DATA-2: the funding the page stated comes first; the extractor default "unknown" means "not stated", so the
+        # classifier only fills that gap (the monitor's listing diff reads "unknown" the same way).
+        funding_status_raw = _column_value("funding_status")
+        if funding_status_raw in (None, "unknown"):
+            funding_status_raw = classification.funding_status if classification else None
         country_raw = _column_value("country", classification.country if classification else None)
+        # 004 R-4: `country` is the host country; the value is split into ISO codes, the single column is set only when
+        # exactly one code results, the rest is stored as fields (`countries`, `country_groups`).
+        country_result = country_service.normalize_country_value(country_raw)
         field_raw = _column_value("field", classification.field if classification else None)
         degree_level_value = _coerce_enum(DegreeLevel, degree_level_raw)
         deadline_value = _parse_date(raw.get("deadline"))
@@ -538,7 +577,7 @@ def _store_node(state: IngestionState) -> dict:
         scholarship = Scholarship(
             name=raw["name"],
             provider=raw.get("provider"),
-            country=country_raw,
+            country=country_result.column,
             field=field_raw,
             degree_level=degree_level_value,
             funding_status=_coerce_enum(FundingStatus, funding_status_raw) or FundingStatus.UNKNOWN,
@@ -556,6 +595,8 @@ def _store_node(state: IngestionState) -> dict:
             notes=raw.get("notes"),
             verification_status=VerificationStatus.CONFLICTING if has_conflict else VerificationStatus.UNVERIFIED,
         )
+
+        scholarship_repo.set_country(scholarship, country_result, source_id=state.get("source_id"))
 
         for req in state.get("requirements") or []:
             scholarship.requirements.append(Requirement(**req))
@@ -602,6 +643,19 @@ def _store_node(state: IngestionState) -> dict:
                 )
             )
 
+        near = state.get("dedup_result")
+        if near is not None and near.decision == dedup_service.DedupDecision.FLAG_FOR_REVIEW and near.matched_id:
+            # 004 OQ-7: a vector near-duplicate is only marked, for a later review. Never merged, never guessed.
+            scholarship.fields.append(
+                ScholarshipField(
+                    key="_possible_duplicate_of",
+                    value={"scholarship_id": near.matched_id, "similarity": round(near.similarity or 0.0, 4)},
+                    value_status="unknown",
+                    confidence="inferred",
+                    source_id=state.get("source_id"),
+                )
+            )
+
         if missing_flagged_fields:
             # §31: DB-nullable required fields are still missing — the record
             # is stored (never dropped) but explicitly marked incomplete, not
@@ -642,7 +696,7 @@ def _store_node(state: IngestionState) -> dict:
             SourceFetchLogCreate(source_id=state["source_id"], status=FetchStatus.OK, retry_count=0, items_found=1),
         )
 
-        return {"scholarship": scholarship, "incomplete_fields": missing_flagged_fields}
+        return {"scholarship": scholarship, "incomplete_fields": missing_flagged_fields, "created": True}
 
     return _run_stage(state, "store", _do, retryable=False)
 
@@ -699,6 +753,7 @@ def run_ingestion(
     official_source_confirmed: bool = False,
     field_conflicts: dict[str, list] | None = None,
     existing_scholarship_id: uuid.UUID | None = None,
+    retry_sleep: Callable[[float], None] | None = None,
 ) -> dict:
     initial_state: IngestionState = {
         "db": db,
@@ -713,5 +768,6 @@ def run_ingestion(
         "official_source_confirmed": official_source_confirmed,
         "field_conflicts": field_conflicts or {},
         "existing_scholarship_id": existing_scholarship_id,
+        "retry_sleep": retry_sleep,
     }
     return _COMPILED_GRAPH.invoke(initial_state)

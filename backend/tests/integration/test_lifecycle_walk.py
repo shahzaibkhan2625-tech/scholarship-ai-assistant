@@ -28,6 +28,7 @@ class _Walk:
         self.t0 = datetime.now(timezone.utc)
         self.clock = self.t0
         self.listing, self.fetcher = _Listing(), _Fetcher()
+        self.fetcher.listing = self.listing  # the fetched page states what the scripted candidates say (004 P4-LD-3)
         self.alpha, self.beta = f"Alpha Scholarship {self.uid}", f"Beta Scholarship {self.uid}"
         data = dict(
             name="Walk Source", source_type="gov", official_status="official", domain=f"walk-{self.uid}.example.com",

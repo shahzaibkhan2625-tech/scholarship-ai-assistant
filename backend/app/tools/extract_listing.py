@@ -63,6 +63,11 @@ Respond with ONLY a JSON object (no markdown, no commentary) matching exactly th
     }
   ]
 }
+"country" is the HOST (study) country: the country where the scholarship holder will study or where the programme is
+held, as a country name, or several names separated by commas when the page names several host countries. It is NOT
+the nationality of the applicants: never put eligible nationalities in "country". Eligible nationalities belong to a
+scholarship's "requirements" with category "nationality" (a later step extracts those from its own page); leave them out.
+Use null when the page does not say where the scholarship is held.
 "name" MUST be copied EXACTLY as it appears in the source text — do not paraphrase,
 translate, summarize, or reformat it; a name that doesn't appear verbatim will be
 rejected. If the page text does not name any scholarships, return {"candidates": []} —
