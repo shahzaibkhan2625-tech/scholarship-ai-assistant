@@ -699,6 +699,8 @@ From the repository root on your machine (PowerShell 7):
 - The script asks for each secret with a masked prompt **on a line of its own** (so the paste problem in section 12 cannot occur): the owner **direct** database URL (the `-pooler`-free host, section 14), then for the post-deploy check the `scholarship_app` URL, the operator token and the check account e-mail and password. It shows only the **length** of the owner URL. The owner URL goes to the VM on ssh stdin as an `export` line, never in an argument; the VM script gives the migration container the variable **by name** (`-e MIGRATION_DATABASE_URL`) and gives `psql` its connection as `PG*` variables, so no URL is on any command line. Nothing secret is written to a file.
 - `-InsecureTls` sets `SITE_VERIFY_TLS=0` for the check (Caddy `tls internal`, section 4). `-RepoDir` changes the directory on the VM (default `scholarship-ai-assistant`). `-NoPostCheck` skips the post-deploy check (not recommended).
 
+**Before the first run on Windows.** `deploy.ps1` calls `ssh <target>` with no `-i` option. (1) `ssh` must resolve in the PowerShell 7 window (`Get-Command ssh`); if it does not, run `$env:Path = "C:\Windows\System32\OpenSSH;" + $env:Path` in that window. (2) The VM key is chosen by a `Host <public ip>` entry in `%USERPROFILE%\.ssh\config` with `User opc`, `IdentityFile "<path of the Oracle private key>"` and `IdentitiesOnly yes`; check it with `ssh opc@<public ip> "echo ssh-ok"`. (3) Run `-DryRun` first: it must end with `DRY RUN: nothing was executed.` and no error.
+
 ### The ten steps (each prints PASS or FAIL)
 
 | # | Step | Section 16 |
@@ -728,4 +730,4 @@ The script prints, in this order: the failing step with the last lines of its ou
 
 ### How the scripts are tested
 
-`shellcheck`, `bash -n` and a PowerShell parse run in CI, and the tests run the VM script against **stub** commands only: the dry run executes nothing, each of the ten steps failing in turn stops the run with no later command executed, and the script text contains no `down -v`, no rebuild after the build step and no secret on a command line. Nothing in CI touches a VM or a database.
+`shellcheck`, `bash -n` and a PowerShell parse run in CI, and the tests run the VM script against **stub** commands only: the dry run executes nothing, each of the ten steps failing in turn stops the run with no later command executed, and the script text contains no `down -v`, no rebuild after the build step and no secret on a command line. Nothing in CI touches a VM or a database. A regression test also feeds the script the way Windows PowerShell pipes it (the export line, the script, then a trailing CRLF) and requires exit status 0, because the 2026-12-07 owner dry run found that trailing CR (fixed by the explicit `exit` on the script's last line, T590).

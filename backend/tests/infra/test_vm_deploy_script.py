@@ -182,6 +182,37 @@ def test_the_script_runs_from_stdin_like_the_deploy_ps1_pipe_does(world):
     assert len(_step_lines(result.stdout)) == STEPS and result.stdout.count("PASS") >= STEPS
 
 
+def test_a_dry_run_from_a_windows_powershell_pipe_ignores_the_trailing_crlf(world):
+    # Windows PowerShell appends "\r\n" after the last line it pipes to ssh; bash -s must not run that stray "\r" as a command.
+    piped = SCRIPT.read_bytes() + b"\r\n"
+    result = subprocess.run(
+        [_bash(), "-s", "--", "--dry-run"], input=piped, cwd=world.repo, env=world.env(), capture_output=True, timeout=120
+    )
+    assert result.returncode == 0, result.stdout.decode(errors="replace") + result.stderr.decode(errors="replace")
+    assert b"$'\\r'" not in result.stderr
+    assert b"DRY RUN: nothing was executed." in result.stdout
+
+
+def test_a_full_run_from_a_windows_powershell_pipe_passes_and_exits_zero(world):
+    # exactly what deploy.ps1 sends: the export line, the script, then the CRLF that PowerShell adds
+    piped = b"export OWNER_DATABASE_URL='" + OWNER_URL.encode() + b"'\n" + SCRIPT.read_bytes() + b"\r\n"
+    env = world.env()
+    env.pop("OWNER_DATABASE_URL")  # it must come from the export line
+    result = subprocess.run([_bash(), "-s"], input=piped, cwd=world.repo, env=env, capture_output=True, timeout=120)
+    stdout, stderr = result.stdout.decode(errors="replace"), result.stderr.decode(errors="replace")
+    assert result.returncode == 0, stdout + stderr
+    lines = _step_lines(stdout)
+    assert len(lines) == STEPS and [bool(re.search(r"\bPASS\b", ln)) for ln in lines] == [True] * STEPS
+    assert b"$'\\r'" not in result.stderr
+    assert SECRET not in stdout + stderr + world.raw_log
+
+
+def test_the_script_ends_with_an_explicit_exit():
+    last = [line for line in SCRIPT.read_text(encoding="utf-8").splitlines() if line.strip()][-1]
+    assert last == 'main "$@" </dev/null; exit $?'
+    assert b"\r" not in SCRIPT.read_bytes()  # LF line endings: a stray CR in the file would break the same way
+
+
 def test_a_missing_owner_url_stops_before_any_command_runs(world):
     result = world.run(OWNER_DATABASE_URL="")
     assert result.returncode != 0

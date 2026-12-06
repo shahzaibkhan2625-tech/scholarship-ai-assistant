@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2329  # the ten step functions are called by name ("step_$1"), which shellcheck 0.11 cannot see once the script ends in an exit
 # One-shot production deploy of feature 004 (decision R-3). Runs ON THE VM, from the repository root, normally started
 # from the owner's machine by scripts/deploy/deploy.ps1 (which pipes this file to `bash -s` over ssh).
 #
@@ -308,4 +309,6 @@ main() {
   echo "ALL ${TOTAL} STEPS PASSED. Next: post_deploy_check.py (deploy.ps1 runs it), then record the deployment in runbook section 13."
 }
 
-main "$@" </dev/null
+# Exit here: deploy.ps1 pipes this script from Windows PowerShell, which appends "\r\n" after the last line;
+# without this exit, bash -s would run that stray "\r" as a command and fail with status 127 after a good run.
+main "$@" </dev/null; exit $?
