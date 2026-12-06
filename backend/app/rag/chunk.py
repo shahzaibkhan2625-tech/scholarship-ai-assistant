@@ -1,6 +1,25 @@
 """Deterministic word-window chunker for RAG ingestion. No LLM involved."""
 
 DEFAULT_CHUNK_SIZE_WORDS = 200
+
+# 004 FR-INDEX-3 (research R-11): the section a chunk belongs to, from a closed keyword table, first match wins on the
+# lower-cased chunk text, default `other`. Deterministic; no model. The order is the precedence.
+SECTION_TYPES = ("eligibility", "funding", "dates", "application", "about", "other")
+_SECTION_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("eligibility", ("eligib", "requirement", "who can apply", "criteria")),
+    ("funding", ("tuition", "stipend", "allowance", "fully funded", "covers")),
+    ("dates", ("deadline", "apply by", "closing date", "intake")),
+    ("application", ("how to apply", "application form", "documents required")),
+    ("about", ("about", "overview", "programme")),
+)
+
+
+def section_type(chunk: str) -> str:
+    text = (chunk or "").lower()
+    for name, keywords in _SECTION_KEYWORDS:
+        if any(keyword in text for keyword in keywords):
+            return name
+    return "other"
 DEFAULT_OVERLAP_WORDS = 40
 
 

@@ -97,7 +97,7 @@ try {
     $env:APP_DATABASE_URL = $appUrl
     $env:OWNER_DATABASE_URL = $ownerUrl
     if ($InsecureTls) { $env:SITE_VERIFY_TLS = '0' }
-    Write-Host 'Running post_deploy_check.py (checks 7 and 13 are manual; see runbook section 18).'
+    Write-Host 'Running post_deploy_check.py (checks 7, 13 and 19 are manual, 18 when no listed record exists; see runbook section 18).'
     Push-Location -LiteralPath $BackendDir
     try {
         & uv run python scripts/post_deploy_check.py

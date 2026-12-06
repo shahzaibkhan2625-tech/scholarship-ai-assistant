@@ -419,6 +419,38 @@ Operational event: the owner had lost both account passwords (the owner operator
 
 Open: the `MONITORING_INTERVAL_MINUTES` decision and the SC-001 / SC-007 results (T326, due about 2026-12-06), and T319-T321 (HEC snapshot and rule set).
 
+### 004 deployment record
+
+**[OWNER]** Fill this in after the deploy (§18 is the procedure; `scripts/deploy/deploy.ps1` prints the results to copy). Nothing here is filled in until the deploy has happened.
+
+| | |
+|---|---|
+| Deployed | _(date, container start time from the "scheduler configuration" log line)_ |
+| Branch / commit | _(deployed commit)_ |
+| Previous image id (rollback) | _(image id, tagged `localhost/scholarship-ai-assistant_backend:pre-004` before the build)_ |
+| New image id | _(image id)_ |
+| `.env` backup | _(`.env.pre-004` on the VM, mode 600; any `.env` change)_ |
+| Alembic | _(pre-flight `alembic current` with the owner URL, then `b4e7a91c3d52` -> `d7f3a1b8c906` (head))_ |
+| Role script re-run (`migration_role=...`, `skip_password=1`) | _(flags login/super/createdb/createrole/bypassrls; `can_create_in_public`; `scholarship_app` privileges on `record_confirmation`, `scholarship_merges`, `verification_reclassification`)_ |
+| Containers | _(recreated in the §10 step 3 order; both Up; `/health`)_ |
+| Start-up log | _(the "scheduler configuration" line, unchanged apart from the new settings)_ |
+| Confirmation `dry-run` counts | _(`python -m app.services.record_confirmation dry-run`: per source `found` / `no_detail_link` / `ambiguous_link` / `off_domain_link` / `outside_prefix`; and `status`)_ |
+
+| Post-deploy check | Result | Notes |
+|---|---|---|
+| 1-6 | _(PASS / FAIL)_ | `post_deploy_check.py` |
+| 7. Alert e-mail within 5 minutes (manual) | _(MANUAL)_ | |
+| 8-12 | _(PASS / FAIL)_ | `post_deploy_check.py` |
+| 13. Start-up line (manual) | _(MANUAL)_ | |
+| 14. Alembic head is the 004 revision | _(PASS / FAIL)_ | |
+| 15. App role uses the three new tables; CREATE TABLE still refused | _(PASS / FAIL)_ | |
+| 16. No verified record lacks a promotion row | _(PASS / FAIL)_ | |
+| 17. `GET /coverage` reports listed and verified counts separately | _(PASS / FAIL)_ | |
+| 18. A listed record reads listed; Q&A never labels it verified | _(PASS / FAIL / MANUAL when no listed record exists)_ | |
+| 19. Start-up line (manual) | _(MANUAL)_ | |
+
+`post_deploy_check.py` ended with _("RESULT: ...")_.
+
 ## 14. Database roles
 
 Two database roles, two URLs (feature 010, ADR-0016, FR-DBROLE-1..6). The app never holds owner rights.

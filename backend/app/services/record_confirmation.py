@@ -205,7 +205,7 @@ def _extract(db, record, source, link_url, page_text, html, fingerprint, now, ex
         eligibility_grounded_count=grounded.eligibility_grounded_count,
     )
 
-    stop = _index_page(index, html, link_url, record.id, result)  # D-2: the record's OWN page is what is indexed
+    stop = _index_page(index, html, link_url, record, result)  # D-2: the OWN page of the record is what is indexed
     promotion = scholarship_repo.promote_to_verified(db, record.id, now=now)
     if promotion.promoted:
         result.promoted += 1
@@ -215,11 +215,15 @@ def _extract(db, record, source, link_url, page_text, html, fingerprint, now, ex
     return stop
 
 
-def _index_page(index, html: str, link_url: str, scholarship_id, result: DrainResult) -> bool:
+def _index_page(index, html: str, link_url: str, record, result: DrainResult) -> bool:
     """Best effort: a failure to index never undoes the extraction. A refusal or an outage of the embedding provider ends
     the pass (the next record would be refused too)."""
     try:
-        index(html, source_url=link_url, scholarship_id=str(scholarship_id))
+        # the store step has just updated the row: its degree level and its single country code are the stored ones
+        index(
+            html, source_url=link_url, scholarship_id=str(record.id),
+            degree_level=record.degree_level.value if record.degree_level else None, country=record.country,
+        )
     except LlmPriorityMissing:
         raise
     except LlmError as exc:

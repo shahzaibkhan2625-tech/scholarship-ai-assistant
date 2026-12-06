@@ -98,6 +98,7 @@ class World:
         self.client = FakeGemini(self)
         monkeypatch.setattr(llm, "get_gemini_client", lambda: self.client)
         monkeypatch.setattr("app.rag.embed.upsert_chunks", self._upsert)
+        monkeypatch.setattr("app.rag.embed.delete_other_generations", lambda *args, **kwargs: None)  # the fake store has no old chunks
 
     # -- data ------------------------------------------------------------------------------------------------------------
 

@@ -22,6 +22,7 @@ ALLOW_LIST = {
     "app/core/metrics.py:collect": "own `with factory()` session for the budget gauges; closed on exit and never reused",
     "app/data/repositories/db.py:safe_rollback": "the handler for a failing rollback itself; it issues no further statement on the session",
     "app/main.py:lifespan": "start-up/shutdown hooks; each runs on its own connection or session that is closed on exit",
+    "app/rag/embed.py:ingest_document": "the try body is one vector-store delete call (no Session); the new chunks are already stored, a failure only leaves the old ones in place and the next ingest removes them",
     "app/scheduling/scheduler.py:_run_scheduled_monitor": "own `with SessionLocal()` block; the session is closed on exit and never reused",
     "app/scheduling/scheduler.py:_run_scheduled_retention": "own `with SessionLocal()` block; the session is closed on exit and never reused",
     "app/scheduling/scheduler.py:_source_overrides": "own `with SessionLocal()` read for the startup record; closed on exit and never reused",

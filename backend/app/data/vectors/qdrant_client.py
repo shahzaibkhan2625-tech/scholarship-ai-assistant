@@ -11,6 +11,7 @@ from qdrant_client.models import (
     Distance,
     FieldCondition,
     Filter,
+    FilterSelector,
     MatchValue,
     PayloadSchemaType,
     PointStruct,
@@ -33,6 +34,10 @@ DEFAULT_TIMEOUT_SECONDS = 30
 UPSERT_TIMEOUT_SECONDS = 60
 
 SCHOLARSHIP_ID_PAYLOAD_FIELD = "scholarship_id"
+# 004 FR-INDEX-2: the replace-on-re-ingest delete filters on these two as well, so they are indexed like `scholarship_id`.
+SOURCE_URL_PAYLOAD_FIELD = "source_url"
+GENERATION_PAYLOAD_FIELD = "generation"
+_KEYWORD_INDEXES = (SCHOLARSHIP_ID_PAYLOAD_FIELD, SOURCE_URL_PAYLOAD_FIELD, GENERATION_PAYLOAD_FIELD)
 
 _client: QdrantClient | None = None
 
@@ -65,12 +70,13 @@ def ensure_collection(collection_name: str = SCHOLARSHIP_CHUNKS_COLLECTION) -> N
         )
 
     existing_schema = client.get_collection(collection_name).payload_schema
-    if SCHOLARSHIP_ID_PAYLOAD_FIELD not in existing_schema:
-        client.create_payload_index(
-            collection_name=collection_name,
-            field_name=SCHOLARSHIP_ID_PAYLOAD_FIELD,
-            field_schema=PayloadSchemaType.KEYWORD,
-        )
+    for field_name in _KEYWORD_INDEXES:  # each one self-heals on a collection created before it existed
+        if field_name not in existing_schema:
+            client.create_payload_index(
+                collection_name=collection_name,
+                field_name=field_name,
+                field_schema=PayloadSchemaType.KEYWORD,
+            )
 
 
 def upsert_chunks(
@@ -89,6 +95,27 @@ def upsert_chunks(
     ]
     client.upsert(collection_name=collection_name, points=points, timeout=UPSERT_TIMEOUT_SECONDS)
     return ids
+
+
+def delete_other_generations(
+    scholarship_id: str, source_url: str, generation: str, collection_name: str = SCHOLARSHIP_CHUNKS_COLLECTION
+) -> None:
+    """004 FR-INDEX-2: delete the points of one page of one record whose generation is not `generation` (the points an
+    ingest has just replaced; a point from before 004, with no generation, is not equal to it and goes too). Called only after
+    the new points were upserted, so a failure earlier never deletes anything."""
+    client = get_qdrant_client()
+    client.delete(
+        collection_name=collection_name,
+        points_selector=FilterSelector(
+            filter=Filter(
+                must=[
+                    FieldCondition(key=SCHOLARSHIP_ID_PAYLOAD_FIELD, match=MatchValue(value=scholarship_id)),
+                    FieldCondition(key=SOURCE_URL_PAYLOAD_FIELD, match=MatchValue(value=source_url)),
+                ],
+                must_not=[FieldCondition(key=GENERATION_PAYLOAD_FIELD, match=MatchValue(value=generation))],
+            )
+        ),
+    )
 
 
 def search_chunks(

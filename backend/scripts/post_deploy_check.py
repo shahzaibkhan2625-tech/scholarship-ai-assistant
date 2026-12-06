@@ -2,7 +2,9 @@
 
 Run after the containers are recreated; see docs/operations-hardening.md "Deploy 010" and "Deploy 003".
 Checks 1-8 are 010's; checks 9-13 are 003's (the Alembic head, the new tables' privileges, the operator budget
-view, a repeated manual run, and the manual start-up-line check). No new environment variable is needed.
+view, a repeated manual run, and the manual start-up-line check); checks 14-19 are 004's (the 004 head, the three new
+tables, no verified record without a promotion, the two coverage counts, a listed record read, the manual start-up line).
+No new environment variable is needed.
 Everything comes from environment variables (nothing on the command line, nothing read from a
 file) and nothing secret is printed: a failure shows the check number, a fixed description and the
 HTTP status or exception class, never a URL, token, password or e-mail address.
@@ -37,7 +39,9 @@ REQUIRED = (
 )
 TIMEOUT_SECONDS = 20.0
 THREE_REVISION = "b4e7a91c3d52"  # feature 003's Alembic revision
+FOUR_REVISION = "d7f3a1b8c906"  # feature 004's Alembic revision (it descends from 003's)
 THREE_TABLES = ("llm_budget_ledger", "llm_budget_state", "source_check_state")
+FOUR_TABLES = ("record_confirmation", "scholarship_merges", "verification_reclassification")
 RUN_POLL_SECONDS = 3.0
 RUN_TIMEOUT_SECONDS = 180.0
 METADATA_URL = "http://169.254.169.254/"
@@ -117,6 +121,51 @@ class PsycopgSql:
                     finally:
                         conn.rollback()
         return problems
+
+    def app_role_new_tables(self, url: str) -> list[str]:
+        """004: SELECT and a no-row UPDATE on each of the three new tables as the app role, and the INSERT privilege (asked
+        of the server, not exercised, so no row is ever written), all in connections that are rolled back. Returns the
+        `table:operation` pairs that are not permitted."""
+        import psycopg
+
+        problems: list[str] = []
+        for table in FOUR_TABLES:
+            update_column = {"record_confirmation": "state", "scholarship_merges": "qdrant_repointed"}.get(table, "migrated_at")
+            with psycopg.connect(url, connect_timeout=15) as conn:
+                try:
+                    for operation, statement in (
+                        ("SELECT", f"SELECT 1 FROM {table} LIMIT 1"),
+                        ("UPDATE", f"UPDATE {table} SET {update_column} = {update_column} WHERE false"),
+                    ):
+                        try:
+                            conn.execute(statement)
+                        except psycopg.errors.InsufficientPrivilege:
+                            problems.append(f"{table}:{operation}")
+                            conn.rollback()
+                    allowed = conn.execute("SELECT has_table_privilege(current_user, %s, 'INSERT')", (table,)).fetchone()
+                    if not allowed or not allowed[0]:
+                        problems.append(f"{table}:INSERT")
+                finally:
+                    conn.rollback()
+        return problems
+
+    def unpromoted_verified_count(self, url: str) -> int:
+        """Owner, read only: verified records that no `promoted` confirmation row accounts for."""
+        import psycopg
+
+        with psycopg.connect(url, connect_timeout=15) as conn:
+            row = conn.execute(
+                "SELECT count(*) FROM scholarships s WHERE s.verification_status = 'VERIFIED' AND NOT EXISTS "
+                "(SELECT 1 FROM record_confirmation c WHERE c.scholarship_id = s.id AND c.state = 'promoted')"
+            ).fetchone()
+            return int(row[0]) if row else 0
+
+    def listed_record_id(self, url: str) -> str | None:
+        import psycopg
+
+        with psycopg.connect(url, connect_timeout=15) as conn:
+            row = conn.execute("SELECT id FROM scholarships WHERE verification_status = 'LISTED' LIMIT 1").fetchone()
+            return str(row[0]) if row else None
 
     def operator_count(self, url: str) -> int:
         import psycopg
@@ -229,13 +278,14 @@ def check_single_operator(sql, url: str) -> Result:
 # -- feature 003 (T465) --------------------------------------------------------------------------------------------
 
 
-def check_migration_head(sql, owner_url: str) -> Result:
+def check_migration_head(sql, owner_url: str, accept: tuple[str, ...] = (THREE_REVISION,)) -> Result:
+    """`accept` is only widened (to the 004 head as well) when the 004 checks run: the 004 revision descends from 003's."""
     name = "Alembic head is the 003 revision"
     try:
         head = sql.alembic_head(owner_url)
     except Exception as exc:  # noqa: BLE001 - only the class name may be shown
         return _fail(9, name, f"could not read the head: {type(exc).__name__}")
-    if head != THREE_REVISION:
+    if head not in accept:
         return _fail(9, name, "the database head is not the 003 revision")
     return _ok(9, name)
 
@@ -345,9 +395,102 @@ def check_startup_line_manual() -> Result:
     )
 
 
-def run_checks_003(env, client, sql, check_token: str | None, sleep=time.sleep) -> list[Result]:
+# -- feature 004 (T579, T581) --------------------------------------------------------------------------------------
+
+
+def check_004_migration_head(sql, owner_url: str) -> Result:
+    name = "Alembic head is the 004 revision"
+    try:
+        head = sql.alembic_head(owner_url)
+    except Exception as exc:  # noqa: BLE001 - only the class name may be shown
+        return _fail(14, name, f"could not read the head: {type(exc).__name__}")
+    if head != FOUR_REVISION:
+        return _fail(14, name, "the database head is not the 004 revision")
+    return _ok(14, name)
+
+
+def check_004_tables_usable(sql, app_url: str) -> Result:
+    name = "app role can use the three 004 tables; CREATE TABLE still refused"
+    try:
+        problems = sql.app_role_new_tables(app_url)
+        created = sql.app_role_create_table(app_url)
+    except Exception as exc:  # noqa: BLE001
+        return _fail(15, name, f"could not run the probe: {type(exc).__name__}")
+    if problems:
+        return _fail(15, name, "not permitted: " + ", ".join(problems))
+    if created != "refused":
+        return _fail(15, name, "CREATE TABLE was not refused")
+    return _ok(15, name)
+
+
+def check_every_verified_row_was_promoted(sql, owner_url: str) -> Result:
+    name = "no verified record lacks a promotion row"
+    try:
+        count = sql.unpromoted_verified_count(owner_url)
+    except Exception as exc:  # noqa: BLE001
+        return _fail(16, name, f"could not run the query: {type(exc).__name__}")
+    if count != 0:
+        return _fail(16, name, f"{count} verified record(s) have no promoted confirmation row")
+    return _ok(16, name)
+
+
+def check_coverage_two_counts(client, token: str) -> Result:
+    name = "GET /coverage reports listed and verified counts separately"
+    response, failure = _expect(client, "GET", "/coverage", 17, name, 200, headers=_bearer(token))
+    if failure:
+        return failure
+    body = _json(response)
+    counts = [body.get(key) if isinstance(body, dict) else None for key in ("listed_opportunities_count", "verified_opportunities_count")]
+    if not all(isinstance(c, int) and not isinstance(c, bool) for c in counts):
+        return _fail(17, name, "the two counts are not both integers")
+    return _ok(17, name)
+
+
+def check_listed_record_reads_listed(client, sql, owner_url: str, operator_token: str) -> Result:
+    name = "a listed record reads listed and Q&A never labels it verified"
+    try:
+        record_id = sql.listed_record_id(owner_url)
+    except Exception as exc:  # noqa: BLE001
+        return _fail(18, name, f"could not run the query: {type(exc).__name__}")
+    if not record_id:
+        return Result(18, name, "MANUAL", "no listed record exists yet; check one by hand after the first run of the confirmation step")
+    headers = _bearer(operator_token)
+    view, failure = _expect(client, "GET", f"/scholarships/{record_id}", 18, name, 200, headers=headers)
+    if failure:
+        return failure
+    if _json(view).get("verification_status") != "listed":
+        return _fail(18, name, "the record does not read listed")
+    answer, failure = _expect(
+        client, "POST", f"/scholarships/{record_id}/qa", 18, name, 200, headers=headers, json={"question": "What is the application deadline?"}
+    )
+    if failure:
+        return failure
+    if _json(answer).get("confidence") == "verified":
+        return _fail(18, name, "Q&A labelled an answer about a listed record verified")
+    return _ok(18, name)
+
+
+def check_startup_line_manual_004() -> Result:
+    return Result(
+        19, "start-up configuration line is still in the log", "MANUAL",
+        'sudo podman logs scholarship-ai-assistant_backend_1 | grep "scheduler configuration"  (interval and budget unchanged)',
+    )
+
+
+def run_checks_004(env, client, sql, check_token: str | None) -> list[Result]:
     return [
-        check_migration_head(sql, env["OWNER_DATABASE_URL"]),
+        check_004_migration_head(sql, env["OWNER_DATABASE_URL"]),
+        check_004_tables_usable(sql, env["APP_DATABASE_URL"]),
+        check_every_verified_row_was_promoted(sql, env["OWNER_DATABASE_URL"]),
+        check_coverage_two_counts(client, check_token or env["OPERATOR_TOKEN"]),
+        check_listed_record_reads_listed(client, sql, env["OWNER_DATABASE_URL"], env["OPERATOR_TOKEN"]),
+        check_startup_line_manual_004(),
+    ]
+
+
+def run_checks_003(env, client, sql, check_token: str | None, sleep=time.sleep, accept_head: tuple[str, ...] = (THREE_REVISION,)) -> list[Result]:
+    return [
+        check_migration_head(sql, env["OWNER_DATABASE_URL"], accept_head),
         check_new_tables_usable(sql, env["APP_DATABASE_URL"]),
         check_budget_view(client, check_token, env["OPERATOR_TOKEN"]),
         check_manual_runs_are_cheap(client, env["OPERATOR_TOKEN"], sleep),
@@ -355,8 +498,8 @@ def run_checks_003(env, client, sql, check_token: str | None, sleep=time.sleep) 
     ]
 
 
-def run_checks(env, client, sql, *, with_003: bool = False) -> list[Result]:
-    """010's eight checks; `with_003` appends feature 003's (numbered 9-13)."""
+def run_checks(env, client, sql, *, with_003: bool = False, with_004: bool = False) -> list[Result]:
+    """010's eight checks; `with_003` appends feature 003's (numbered 9-13), `with_004` then feature 004's (14-19)."""
     account, token = check_accounts(client, env["CHECK_ACCOUNT_EMAIL"], env["CHECK_ACCOUNT_PASSWORD"])
     results = [
         check_health(client),
@@ -369,7 +512,10 @@ def run_checks(env, client, sql, *, with_003: bool = False) -> list[Result]:
         check_single_operator(sql, env["OWNER_DATABASE_URL"]),
     ]
     if with_003:
-        results += run_checks_003(env, client, sql, token)
+        accept = (THREE_REVISION, FOUR_REVISION) if with_004 else (THREE_REVISION,)
+        results += run_checks_003(env, client, sql, token, accept_head=accept)
+    if with_004:
+        results += run_checks_004(env, client, sql, token)
     return results
 
 
@@ -382,12 +528,12 @@ def main(argv=None, env=None, client=None, sql=None) -> int:
     if client is None:
         verify = env.get("SITE_VERIFY_TLS", "1") != "0"
         client = httpx.Client(base_url=env["SITE_URL"].rstrip("/"), timeout=TIMEOUT_SECONDS, verify=verify)
-    results = run_checks(env, client, sql or PsycopgSql(), with_003=True)
+    results = run_checks(env, client, sql or PsycopgSql(), with_003=True, with_004=True)
     for result in results:
         detail = f" - {result.reason}" if result.reason else ""
         print(f"{result.status} {result.number}. {result.name}{detail}")
     failed = [r.number for r in results if r.status == "FAIL"]
-    print("RESULT: FAIL (checks " + ", ".join(map(str, failed)) + ")" if failed else "RESULT: no failures (checks 7 and 13 are manual)")
+    print("RESULT: FAIL (checks " + ", ".join(map(str, failed)) + ")" if failed else "RESULT: no failures (checks 7, 13 and 19 are manual; 18 is manual when no listed record exists)")
     return 1 if failed else 0
 
 

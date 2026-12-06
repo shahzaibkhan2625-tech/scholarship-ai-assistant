@@ -8,8 +8,10 @@ from unittest.mock import MagicMock, patch
 from qdrant_client.models import PayloadSchemaType
 
 from app.data.vectors.qdrant_client import (
+    GENERATION_PAYLOAD_FIELD,
     SCHOLARSHIP_CHUNKS_COLLECTION,
     SCHOLARSHIP_ID_PAYLOAD_FIELD,
+    SOURCE_URL_PAYLOAD_FIELD,
     ensure_collection,
     search_chunks,
 )
@@ -30,11 +32,11 @@ def test_ensure_collection_creates_index_on_new_collection():
         ensure_collection()
 
     client.create_collection.assert_called_once()
-    client.create_payload_index.assert_called_once_with(
-        collection_name=SCHOLARSHIP_CHUNKS_COLLECTION,
-        field_name=SCHOLARSHIP_ID_PAYLOAD_FIELD,
-        field_schema=PayloadSchemaType.KEYWORD,
+    # 004 FR-INDEX-2: the replace-on-re-ingest delete filters on `source_url` and `generation` as well
+    assert sorted(c.kwargs["field_name"] for c in client.create_payload_index.call_args_list) == sorted(
+        [SCHOLARSHIP_ID_PAYLOAD_FIELD, SOURCE_URL_PAYLOAD_FIELD, GENERATION_PAYLOAD_FIELD]
     )
+    assert all(c.kwargs["field_schema"] == PayloadSchemaType.KEYWORD for c in client.create_payload_index.call_args_list)
 
 
 def test_ensure_collection_self_heals_existing_collection_missing_index():
@@ -48,17 +50,18 @@ def test_ensure_collection_self_heals_existing_collection_missing_index():
         ensure_collection()
 
     client.create_collection.assert_not_called()
-    client.create_payload_index.assert_called_once_with(
-        collection_name=SCHOLARSHIP_CHUNKS_COLLECTION,
-        field_name=SCHOLARSHIP_ID_PAYLOAD_FIELD,
-        field_schema=PayloadSchemaType.KEYWORD,
+    # 004 FR-INDEX-2: the replace-on-re-ingest delete filters on `source_url` and `generation` as well
+    assert sorted(c.kwargs["field_name"] for c in client.create_payload_index.call_args_list) == sorted(
+        [SCHOLARSHIP_ID_PAYLOAD_FIELD, SOURCE_URL_PAYLOAD_FIELD, GENERATION_PAYLOAD_FIELD]
     )
+    assert all(c.kwargs["field_schema"] == PayloadSchemaType.KEYWORD for c in client.create_payload_index.call_args_list)
 
 
 def test_ensure_collection_is_idempotent_when_index_already_present():
     """No redundant create_payload_index call once the index exists."""
     client = _fake_client(
-        collection_exists=True, payload_schema={SCHOLARSHIP_ID_PAYLOAD_FIELD: MagicMock()}
+        collection_exists=True,
+        payload_schema={SCHOLARSHIP_ID_PAYLOAD_FIELD: MagicMock(), SOURCE_URL_PAYLOAD_FIELD: MagicMock(), GENERATION_PAYLOAD_FIELD: MagicMock()},
     )
 
     with patch("app.data.vectors.qdrant_client.get_qdrant_client", return_value=client):

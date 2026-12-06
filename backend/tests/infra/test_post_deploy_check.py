@@ -98,6 +98,8 @@ class FakeSite:
                                                 "sources_skipped": 0, "sources_deferred": 0})
         if path == "/scholarships/match-url":
             return httpx.Response(self.match_status, json=self.match_body)
+        if path == "/coverage":  # 004 check 17
+            return httpx.Response(200, json={"verified_opportunities_count": 0, "listed_opportunities_count": 56})
         return httpx.Response(404)
 
 
@@ -117,14 +119,28 @@ class FakeSql:
         self.urls.append(url)
         return self.operators
 
-    # 003 checks 9 and 10 (see tests/scripts/test_post_deploy_check_003.py for their own tests)
+    # 003 checks 9 and 10 (see tests/scripts/test_post_deploy_check_003.py for their own tests); the head is 004's, which
+    # the 003 check also accepts once the 004 checks run
     def alembic_head(self, url):
         self.urls.append(url)
-        return "b4e7a91c3d52"
+        return "d7f3a1b8c906"
 
     def app_role_budget_tables(self, url):
         self.urls.append(url)
         return []
+
+    # 004 checks 14-18 (their own tests: tests/scripts/test_post_deploy_check_004.py)
+    def app_role_new_tables(self, url):
+        self.urls.append(url)
+        return []
+
+    def unpromoted_verified_count(self, url):
+        self.urls.append(url)
+        return 0
+
+    def listed_record_id(self, url):
+        self.urls.append(url)
+        return None  # none exists: check 18 is manual
 
 
 @pytest.fixture
@@ -235,7 +251,11 @@ def test_main_exits_zero_when_nothing_failed_and_prints_one_line_per_check(pdc, 
     out = capsys.readouterr().out
     assert code == 0
     lines = [line for line in out.splitlines() if line.startswith(("PASS", "FAIL", "MANUAL"))]
-    assert len(lines) == 13  # 010's eight checks and 003's five
+    assert len(lines) == 19  # 010's eight checks, 003's five and 004's six
+    numbers = [int(line.split(".")[0].split()[-1]) for line in lines]
+    assert numbers == list(range(1, 20))  # 004 (T588): the script's own main prints checks 14-19 after 003's thirteen
+    assert next(line for line in lines if " 18." in line).startswith("MANUAL")  # no listed record in the fake database
+    assert next(line for line in lines if " 14." in line).startswith("PASS") and next(line for line in lines if " 19." in line).startswith("MANUAL")
 
 
 def test_main_exits_non_zero_when_any_check_fails(pdc, capsys):

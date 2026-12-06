@@ -138,7 +138,11 @@ def _ingest_rag_node(state: UrlMatchState) -> dict:
     if state.get("error"):
         return {}
     try:
-        ingest_html_page(state["fetch_html"], source_url=state["url"], scholarship_id=str(state["scholarship"].id))
+        scholarship = state["scholarship"]
+        ingest_html_page(
+            state["fetch_html"], source_url=state["url"], scholarship_id=str(scholarship.id),
+            degree_level=scholarship.degree_level.value if scholarship.degree_level else None, country=scholarship.country,
+        )
     except (VectorStoreNotConfiguredError, LlmNotConfiguredError):
         pass  # best-effort: Q&A grounding simply finds nothing yet if unconfigured
     return {}

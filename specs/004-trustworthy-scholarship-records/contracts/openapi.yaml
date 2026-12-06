@@ -279,7 +279,7 @@ paths:
       tags: [llm]
       summary: Match a scholarship URL
       responses:
-        '200': { description: Match result }
+        '200': { description: "Match result (004 api-delta 4 and 7: the response shape is unchanged; the verdict carries an optional `record_status`, `unverified_criteria` also lists criteria decided from a stored field of a record that is not verified, and each stored requirement label comes from the deterministic grounding check, not from the model; hard-constraint outcomes and the verdict itself are unchanged)" }
         '422': { description: URL could not be fetched }
         '503':
           description: AI features are temporarily unavailable; see the Retry-After header.
@@ -298,7 +298,7 @@ paths:
       tags: [llm]
       summary: Match one scholarship
       responses:
-        '200': { description: Match verdict }
+        '200': { description: "Match verdict (004 api-delta 4: optional `record_status`; `unverified_criteria` also lists criteria decided from a stored field of a record that is not verified; outcomes and verdict unchanged)" }
         '503':
           description: AI features are temporarily unavailable; see the Retry-After header.
           headers:
@@ -316,7 +316,7 @@ paths:
       tags: [llm]
       summary: Ask a question about a scholarship
       responses:
-        '200': { description: Grounded answer }
+        '200': { description: "Grounded answer (004 api-delta 3: optional `record_status` and `evidence_snippet`; for a record that is not verified the confidence label is capped at inferred, never verified; a record with no indexed page still answers unknown)" }
         '503':
           description: AI features are temporarily unavailable; see the Retry-After header.
           headers:
@@ -332,7 +332,7 @@ paths:
       tags: [llm]
       summary: Run discovery
       responses:
-        '200': { description: Discovery result }
+        '200': { description: "Discovery result (004 api-delta 1: `verification_status` of a result may be `listed`; a cached reference reports the status of the stored record)" }
         '422': { description: Profile setup is required before discovery can run }
         '503':
           description: AI features are temporarily unavailable; see the Retry-After header.

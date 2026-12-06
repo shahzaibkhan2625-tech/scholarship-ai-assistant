@@ -21,6 +21,10 @@ rebuilt (research.md D7).
 - `quota_governance` (003 T308, backend/evals/cases/quota_governance.py) simulates a day of mixed traffic
   against the LLM budget policy and scores its invariants (never above the allowance, reserve honoured, no
   background request below its floor, no call during a provider pause). Zero tolerance, threshold 1.0.
+- `record_trust` (004 T580, backend/evals/cases/record_trust.py) scores the rule that decides `verified` against seven
+  fixed records (a qualifying one, no deadline, an unknown deadline, a non-date deadline state, no grounded eligibility,
+  a listing-only sighting, a model that labels its own output verified): only the first and the fourth may be verified.
+  Zero tolerance, threshold 1.0.
 """
 
 from collections.abc import Callable
@@ -30,6 +34,7 @@ THRESHOLD = 0.5
 _MATCHING_CORRECTNESS_THRESHOLD = 1.0
 _GENERATION_GROUNDEDNESS_THRESHOLD = 1.0
 _QUOTA_GOVERNANCE_THRESHOLD = 1.0
+_RECORD_TRUST_THRESHOLD = 1.0
 
 
 @dataclass(frozen=True)
@@ -77,6 +82,12 @@ def _score_quota_governance() -> float:
     return score()
 
 
+def _score_record_trust() -> float:
+    from evals.cases.record_trust import score
+
+    return score()
+
+
 CASES: list[EvalCase] = [
     EvalCase(name="matching_correctness", score_fn=_score_matching_correctness, threshold=_MATCHING_CORRECTNESS_THRESHOLD),
     EvalCase(name="qa_groundedness", score_fn=_score_qa_groundedness),
@@ -86,6 +97,7 @@ CASES: list[EvalCase] = [
         threshold=_GENERATION_GROUNDEDNESS_THRESHOLD,
     ),
     EvalCase(name="quota_governance", score_fn=_score_quota_governance, threshold=_QUOTA_GOVERNANCE_THRESHOLD),
+    EvalCase(name="record_trust", score_fn=_score_record_trust, threshold=_RECORD_TRUST_THRESHOLD),
 ]
 
 

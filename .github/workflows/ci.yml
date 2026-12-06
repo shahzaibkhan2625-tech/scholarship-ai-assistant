@@ -133,7 +133,9 @@ jobs:
 
       # Scored, threshold-gated checks distinct from the pytest step above
       # (constitution Principle V). Phase 1 gates matching-correctness
-      # (threshold 1.0 - Principle II zero-tolerance) and qa-groundedness.
+      # (threshold 1.0 - Principle II zero-tolerance) and qa-groundedness; 003 adds quota_governance and
+      # 004 adds record_trust (threshold 1.0: only a record confirmed on its own page, with a deadline state and
+      # a quoted eligibility requirement, may be verified). The cases are registered in backend/evals/runner.py.
       - name: Run eval score-gate
         working-directory: backend
         run: uv run python -m evals.runner

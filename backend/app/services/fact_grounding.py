@@ -33,6 +33,7 @@ __all__ = [
     "GroundedRequirement",
     "SNIPPET_MAX",
     "ground_facts",
+    "qualification",
     "parse_dates",
     "quote_is_grounded",
 ]
@@ -226,6 +227,20 @@ def _ground_countries(page_text: str, raw: str | None) -> CountryResult | None:
         if not any(re.search(rf"(?<![a-z0-9]){re.escape(n)}(?![a-z0-9])", page) for n in names):
             return None
     return CountryResult(codes=result.codes, value_status="known", groups=[], groups_status=None)
+
+
+def qualification(page: GroundedPage) -> str | None:
+    """The reason a freshly grounded page does NOT qualify its record for `verified` (ADR-0013 decision 1), or None when it
+    does: the page was not truncated, the deadline is a known date or a grounded non-date state with its quote, and at least
+    one eligibility requirement is grounded. The same conditions, in the same order, as `promote_to_verified` re-checks from
+    the stored data; the `record_trust` eval scores this rule."""
+    if page.truncated:
+        return "page_truncated"
+    if page.deadline_kind is None or not (page.deadline_snippet or "").strip():
+        return "no_deadline"
+    if page.eligibility_grounded_count < 1:
+        return "no_eligibility"
+    return None
 
 
 def ground_facts(page_text: str, extracted: ExtractedScholarshipData, *, max_input_chars: int | None = None) -> GroundedPage:

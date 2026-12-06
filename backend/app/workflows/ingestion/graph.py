@@ -30,6 +30,7 @@ carries `error`/`error_stage` so the caller can see exactly what happened —
 the record is never simply absent with no trace.
 """
 
+import logging
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Callable, TypedDict
@@ -66,6 +67,8 @@ __all__ = ["IngestionState", "run_ingestion"]
 
 # Blueprint §31: `name` is the one field STORE cannot proceed without at all
 # (it is the DB's NOT NULL column) — missing it aborts storage entirely.
+logger = logging.getLogger(__name__)
+
 _REQUIRED_FIELDS = ("name",)
 
 # Blueprint §31: "required fields (name, degree_level, country, at least one
@@ -704,12 +707,14 @@ def _store_node(state: IngestionState) -> dict:
 def _index_node(state: IngestionState) -> dict:
     if state.get("error") or not state.get("raw_html") or not state.get("scholarship"):
         return {}
+    scholarship = state["scholarship"]
     try:
         ingest_html_page(
-            state["raw_html"], source_url=state["source_url"], scholarship_id=str(state["scholarship"].id)
+            state["raw_html"], source_url=state["source_url"], scholarship_id=str(scholarship.id),
+            degree_level=scholarship.degree_level.value if scholarship.degree_level else None, country=scholarship.country,
         )
-    except Exception:
-        pass  # best-effort indexing, mirrors url_match's ingest_rag_node
+    except Exception as exc:  # noqa: BLE001 - best-effort indexing, mirrors url_match ingest_rag_node
+        logger.warning("indexing a stored record failed (%s); the record is unaffected", type(exc).__name__)  # type only
     return {}
 
 
