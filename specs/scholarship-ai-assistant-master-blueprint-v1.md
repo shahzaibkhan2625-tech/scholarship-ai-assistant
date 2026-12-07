@@ -1,4 +1,4 @@
-# Scholarship AI Assistant — Master Blueprint v1.10
+# Scholarship AI Assistant — Master Blueprint v1.11
 
 **Status:** Implementation-ready · **Audience:** Claude Code sessions + human developers · **Build method:** Spec-Driven, phase- and session-independent
 
@@ -19,6 +19,8 @@
 **v1.9 change theme (2026-11-21):** records the delivery of **feature 010 (security hardening)** — merged to `main` on 2026-11-02, deployed to the cloud VM on 2026-11-20, all eight post-deploy checks passed on 2026-11-21 — and the five decisions taken while specifying and deploying it (010 spec D-1…D-5, **ADR-0016**): the user-URL address check now covers **every redirect hop**, which **supersedes** the redirect residual risk accepted in ADR-0010/0011; the operator-only set is **six capabilities**, the owner is the **only operator**, and operator status is set **only by a server command**; **granting operator status is audited**; **Gmail (App Password)** is the mail provider; and on Neon the app-role password is set with **`ALTER ROLE … WITH PASSWORD` sent over stdin**, because Neon rejects the pre-hashed password that psql's `\password` sends. It also records the hosting that was already in use but never written down. **No agent is added or removed (still 5); no requirement is removed; nothing is deleted.** See §48.
 
 **v1.10 change theme (2026-11-30):** records the delivery of **feature 003 (LLM quota governance and cheap monitoring)** — merged to `main` on 2026-11-28 (`50ff75e`; CI #154, 1994 tests passed), deployed to the cloud VM on 2026-11-29, 11 of 13 post-deploy checks passed (checks 7 and 13 MANUAL, confirmed by hand), and two dated deviations recorded while specifying it (**ADR-0014** amendments D-1, D-2): the `source_rules set` operator command is now an audited action, and the temporary-unavailable answer (HTTP 503 + retry time) covers any provider failure on a user-facing route, not only an exhausted allowance. Every LLM call in production now passes through one governed budget; an unchanged monitored page costs no LLM request. Owner follow-ups remain open: enabling the deterministic extraction rules and the monitoring-interval decision. **No agent is added or removed (still 5); no requirement is removed; nothing is deleted.** See §49.
+
+**v1.11 change theme (2026-12-07):** records the delivery of **feature 004 (trustworthy scholarship records)** — built in five batches, each run in full independently of the developer before it reached the feature branch; deployed to the cloud VM on 2026-12-06 21:19 UTC with the new one-command deploy script (`scripts/deploy/deploy.ps1`, `56394ec`): all ten deploy steps passed and every automated post-deploy check passed (16 of 19; checks 7, 13 and 19 are manual); `main` fast-forwarded to the close-out commit `4492f80` on 2026-12-07. **`verified` now means what ADR-0013 says:** one writer promotes a record only after its own official page was found through a listing link inside the registry domain, fetched, and a deadline and at least one eligibility requirement were grounded by verbatim quotes (**ADR-0017**); listing-only records are **`listed`** (production right after the migration: 56 listed, 1 unverified, 0 verified). `country` means the **host / study country** (R-4). Duplicates merge by one shared name key; Qdrant chunks are replaced by a generation token and carry metadata; a record is indexed when its own page is confirmed (D-2). Decisions recorded: D-1, D-2, R-1…R-4 and three deviations found in production. **No agent is added or removed (still 5); no requirement is removed; nothing is deleted.** See §50.
 
 **v1.6 change theme:** integrates 5 production-grade concepts **without adding any new agent**. *Consolidations:* names the **Agent Loop & Human Gates** pattern (§7.0) and the **Harness** model+constraints+verification frame (§9.1). *New:* **Evals & the Checker** — scored grading with a CI score-regression gate, established early (§25.1, §22 Phase 0/1). *Timing:* a **minimal deployable cloud runtime** lands at end of Phase 2, not Phase 5 (§22, §21). *Excluded:* the **FDE (Forward Deployed Engineer)** positioning material is **positioning, not architecture** — it lives in a separate README/positioning doc, not this blueprint. See §45 (v1.6 changelog).
 
@@ -526,6 +528,12 @@ scholarships(id, name, provider, country, university_id, program_id, field, degr
              retrieved_at, last_verified_at, verification_status)
              -- Amended 2026-10-25 (v1.7, ADR-0013): a weaker `listed` status is added for records seen only on a listing page;
              --   `verified` requires the scholarship's own official page with deadline + eligibility present. Planned in feature 004 (not yet built).
+             -- Amended 2026-12-07 (v1.11, feature 004, ADR-0013, ADR-0017, R-4): `listed` built (a new member of the existing non-native
+             --   enum, VARCHAR(11); no schema change); `verified` is written only by `promote_to_verified` (ADR-0017).
+             --   `country` means the HOST / study-destination country; eligible nationalities are `requirements` rows (category
+             --   `nationality`). The full list of host ISO codes is a `scholarship_fields` row `countries`; the single column is set only
+             --   when exactly one code results, else NULL. Group names stay raw text (`conditional`). Pre-004 values were copied
+             --   verbatim to a `scholarship_fields` row `country_raw` (value_status unknown) and never mapped.
 universities(id, name, country)
 programs(id, university_id, name, field, duration, intake)
 -- per-field value with status, so "unknown" is never guessed (§1):
@@ -564,6 +572,15 @@ source_check_state(source_id PK FK source_registry, fingerprint, fingerprint_at,
 classify_pending(scholarship_id PK FK scholarships, queued_at, attempts, last_reason, last_attempt_at)   -- FR-BUDGET-13 deferred-classification queue, drained under the backfill class
 -- source_fetch_log gains `outcome` (distinguishes a provider failure from a site fetch failure); monitoring_runs gains
 --   `sources_skipped` and `sources_deferred` (run-summary counters, §34).
+-- Amended 2026-12-07 (v1.11, feature 004, ADR-0017): trustworthy records built. Migration d7f3a1b8c906 (down_revision b4e7a91c3d52) is
+--   NOT additive: its data step reclassifies every `verified` row to `listed` and copies legacy `country` values to `country_raw`;
+--   the role script is re-run after it (010). The downgrade restores the reclassified rows from the side table.
+verification_reclassification(scholarship_id PK FK scholarships, previous_verification_status, previous_lifecycle_status, migrated_at)   -- rows the migration reclassified
+record_confirmation(scholarship_id PK FK scholarships, state[pending/not_found/fetch_failed/deferred/extracted/not_qualified/promoted],
+                    official_page_url, link_reason, attempts, backoff_level, next_attempt_at, last_reason, last_attempt_at,
+                    page_fingerprint, truncated, deadline_kind, eligibility_grounded_count, confirmed_at)   -- per-record official-page confirmation state
+scholarship_merges(loser_id PK, survivor_id FK scholarships, merged_at, qdrant_repointed)   -- one row per duplicate merged by `merge_duplicates`
+-- requirements and funding_details gain `evidence_snippet`; matches gains `profile_fingerprint`; monitoring_runs gains `alerts_dropped`.
 ```
 
 Full DDL + Alembic migrations are Phase-0/1 artifacts.
@@ -704,6 +721,8 @@ MVP: email/password, hashed (bcrypt/argon2), JWT access tokens, Signup/Login/Log
 
 *Agent framework (Amended 2026-10-27, v1.8, ADR-0015):* the OpenAI Agents SDK row above was **not implemented in Phases 1–5** — `backend/pyproject.toml` has no `openai-agents` dependency (first flagged in `specs/002-source-monitoring-hardening/research.md`, but no decision was recorded then). The row stands: **feature 011** builds all five agents on the OpenAI Agents SDK, using Gemini through its OpenAI-compatible endpoint, while LangGraph stays the workflow engine and LangChain the tools/RAG glue. The LangChain dependency is declared but not yet imported anywhere; 011 decides where it is genuinely used. The embeddings-provider question (§46 ⚠️ 2) is decided in the **004** spec.
 
+*Embeddings (Amended 2026-12-07, v1.11, feature 004, decision R-1):* embeddings **stay on Gemini** (`models/gemini-embedding-001`, 768 dimensions); no cost or quality case was found to switch, so A2 and the Hugging Face row above describe the original plan, not the running system. Every embedding call passes the 003 budget (request type `embed`; the confirmation step uses the backfill class). A page's chunks are sent in batches of at most **100 texts** (`EMBED_BATCH_MAX`): the limit Google documents for a batch-embedding request (`BatchEmbedTextRequest`, "the current limit is 100 texts"); the `batchEmbedContents` page states no number, so the code keeps it as one named constant. Closes §46 ⚠️ 2.
+
 *Hosting as built (Amended 2026-11-21, v1.9 — records a choice made in Phase 2 and never written here):* the backend runs on one **Oracle Cloud "Always Free" VM** (Ampere A1, Frankfurt region, Oracle Linux 9) as two containers under **rootful Podman** (`podman-compose`): the FastAPI backend, bound to `127.0.0.1:8000`, and **Caddy** as the only public listener (HTTPS with Caddy's internal CA, because there is no domain yet). PostgreSQL is **Neon** and vectors are **Qdrant Cloud**. Uploaded documents live in a Podman volume on the VM with **no backup** — the "managed object storage" of §22 Phase 2 is **not** in place (§48 ⚠️). Operating facts — `sudo` for every Podman command, the two Neon URLs (direct for the owner, pooled for the app), psql 14 or newer for Neon, and how the app-role password is set — are kept in `docs/operations-hardening.md` §12–§15 and `docs/vm-deployment-notes.md`.
 
 ---
@@ -782,7 +801,7 @@ After the full-project audit two feature folders are added and the order is amen
 |---|---|---|---|---|
 | 1 | **010 security-hardening** *(new)* | Operator role (one operator, the owner; granted only by a server command) restricting source approve/reject, manual monitoring runs, source fetch-log reads, candidate-validation reads and the per-run source outcomes (monitoring run detail); address check on every hop of every fetch of a user-supplied or candidate URL (URL match, source approval, candidate validation); public host name required at source approval; least-privilege database role for the app; password rules and token-secret strength; upload size/type limits; `audit_log`; rollback after database errors; SMTP configured on the server; deploy current `main` to the VM | The server is public and these risks exist today | not started |
 | 2 | **003 quota-governance** | As in v1.7, plus audit findings: the discovery cache is defeated by ingestion's own log rows; LLM failures in discovery leave no trace; every LLM route answers 503, not 500, when the quota is spent. Its spec, plan and tasks predate the audit and are updated before implementation | Every later feature adds LLM load | **delivered** — merged `main` 2026-11-28 (`50ff75e`), deployed 2026-11-29, 11/13 post-deploy checks PASS + 2 MANUAL (v1.10) |
-| 3 | **004 trustworthy-scholarship-records** | As in v1.7 (operator restriction moved to 010), plus: funding value dropped by the normalizer; closed/expired never set; URL extraction labels its own output "verified"; duplicates; discovered records not indexed for Q&A; Qdrant chunks pile up; evidence snippet; dormant conflict policy; alert gaps; ingestion backoff; `www.` candidate duplicates; T140; embeddings decision | Matching, Q&A, alerts and agents are only as good as the record | not started |
+| 3 | **004 trustworthy-scholarship-records** | As in v1.7 (operator restriction moved to 010), plus: funding value dropped by the normalizer; closed/expired never set; URL extraction labels its own output "verified"; duplicates; discovered records not indexed for Q&A; Qdrant chunks pile up; evidence snippet; dormant conflict policy; alert gaps; ingestion backoff; `www.` candidate duplicates; T140; embeddings decision | Matching, Q&A, alerts and agents are only as good as the record | **delivered** — deployed 2026-12-06 (`56394ec`), 10/10 deploy steps, 16/19 post-deploy checks PASS + 3 MANUAL; `main` at `4492f80` on 2026-12-07 (v1.11) |
 | 4 | **006 source-coverage-at-scale** | As in v1.7, plus: robots/source rules actually enforced; coverage counts only sources actually fetched; universities/providers coverage; all query dimensions; search channel within (or by amending) ADR-0005; **paid-tier decision** | Owner's coverage goal (ADR-0012) | not started |
 | 5 | **005 match-any-profile** | As in v1.7, plus: "Possibly" verdict reachable; exclusions change the verdict; "Inferred" outcome; soft-evidence check; required documents and remaining actions filled; latest match only; missing test scores give unknown, not fail; profile fields (PRD FR-PROFILE-2); semantic search; free-text GPA values | Correct verdicts before agents use them | not started |
 | 6 | **011 agent-layer** *(new)* | All five agents on the OpenAI Agents SDK; Main Agent through a chat route with FR-ROUTE clarification; Q&A live fetch and numeric grounding; MCP; LangGraph checkpoints and HITL pauses; per-intent response schemas with next action; `url_match` normalize node; invalid-JSON retry | Agents need correct tools (003–005) and the paid-tier decision (006) | not started |
@@ -794,6 +813,8 @@ After the full-project audit two feature folders are added and the order is amen
 A small **housekeeping** change (no spec, no new capability) runs before 010: correct the task checkboxes the audit found wrong, add `GEMINI_API_KEY` to `.env.example`, fix the Deep CI workflow settings, and run database tests on a disposable local Postgres instead of the shared database.
 
 **Status update 2026-11-30 (v1.10):** **003 is done** — merged to `main` on 2026-11-28 (`50ff75e`; CI #154, 1994 tests passed, 1 skipped), deployed on 2026-11-29, 11 of 13 post-deploy checks passed (checks 7 and 13 MANUAL: the e-mail check last passed under 010 on 2026-11-21, the start-up configuration log line was confirmed by hand on 2026-11-29); deployment record and an owner password-reset procedure added to the runbook on 2026-11-30 (`a5f9418`). Two owner follow-ups are still open and non-blocking: enabling the deterministic extraction rules shipped disabled (tasks T319-T321), and the `MONITORING_INTERVAL_MINUTES` 360→60 decision, due about one week after deploy (~2026-12-06, task T326). **Next in the order: 004.**
+
+**Status update 2026-12-07 (v1.11):** **004 is done** — five batches, each run in full on Linux with Postgres 16, `pip-audit` and the eval gate independently of the developer before it reached the branch; deployed on 2026-12-06 21:19 UTC with `deploy.ps1` (`56394ec`); the owner role applied `b4e7a91c3d52 → d7f3a1b8c906`; every automated post-deploy check passed (checks 7, 13 and 19 manual; 13 and 19 met by the script's own start-up-log step). The close-out commit `4492f80` (CI green) is on `main`; its maintenance and deploy-tool fixes (T591, T592) run from the next deploy. Record: `docs/operations-hardening.md` §13, "004 deployment record". *Dated notes on the rows above (2026-12-07, original text kept):* the v1.7 row's "fix or retire EACEA extraction" and the 2026-10-27 row's "T140" were already resolved by feature 002 (the discovery agent had fetched the domain homepage instead of the listing page, defect T140); 004 re-verified this against production on 2026-12-04 and did no EACEA work (004 spec D-1). The "embeddings decision" is closed by R-1 (§21). The v1.7 row's "minimal operator restriction on source approval" was delivered by 010. **Next in the order: 006.**
 
 ---
 
@@ -932,6 +953,10 @@ No new agent; evals are a verification/CI concern (harness §9.1), implemented a
 - **A24 (v1.9, ADR-0016):** the app uses a **least-privilege database role** (`scholarship_app`, pooled URL); migrations use the **owner** role over the direct URL and are never run by the app. On Neon the role's password is set with `ALTER ROLE … WITH PASSWORD` sent over stdin (Neon rejects pre-hashed passwords; 010 spec D-5).
 - **A25 (v1.9, ADR-0016):** e-mail alerts go through the **owner's Gmail account with an App Password** over STARTTLS with certificate verification. A move to a transactional mail service is a later decision, not needed for one owner.
 - **A26 (v1.10, ADR-0014, as built):** every LLM call passes through **one central budget** (`app.core.llm_gate`) with four priority classes and a configurable reserve for user-facing work (8 of 20 by default); background work is **deferred and counted, never failed**. A content **fingerprint** (noise-insensitive to markup) skips the LLM call when a monitored page has not changed, with a forced full re-check at least every 7 days. Per-source **cadence** derives from the source's declared update frequency, with operator overrides. A provider failure (quota, outage, unparseable response) is recorded on a distinct `outcome`, never marks a source as failing, and every LLM-backed route answers it with HTTP 503 and a retry time, never 500 — this widens A16/ADR-0014's original "allowance spent" case to any provider failure (003 spec D-2). A refused `classify` call enqueues the record in a small **pending-classification queue**, drained later under the backfill class, filling only dimensions still unknown. Source-specific **deterministic extraction rules** are built and tested but ship **disabled** (owner approval pending). Model names come from configuration, defaulting to today's names, so no model changed by this feature (ADR-0012 keeps that decision at feature 006). The operator reads all of this read-only at `GET /monitoring/budget` (built on 010's `require_operator`).
+- **A27 (v1.11, ADR-0013, ADR-0017):** a record becomes **`verified` only through one writer** (`promote_to_verified`, enforced by a static test), after the confirmation step found its **own page** from a listing link whose text names it, inside the source's registry domain and path prefixes (never by the LLM, never by guessing), fetched it, and grounded a deadline (a date, or a stated rolling / not-applicable state) and at least one `known` eligibility requirement by **verbatim quotes re-found in the page** by `ground_check` at 1.0. The model's own confidence is ignored. A page cut off at the model input limit, an off-domain detail link or an ambiguous match leaves the record `listed`. Re-sighting on a listing never verifies (ADR-0009, amended 2026-12-04).
+- **A28 (v1.11, decision R-4):** `scholarships.country` is the **host / study-destination country**, stored as ISO 3166-1 alpha-2 codes; eligible nationalities are `nationality` requirements. Group names are kept as text and never expanded; legacy values are kept in `country_raw` and never mapped by guessing. Alias matching of users' input stays in feature 005.
+- **A29 (v1.11, decision D-2):** a listing-created record's **Q&A chunks come only from its own confirmed page**, indexed by the confirmation step under the backfill class; a record whose page is never found is not indexed, and Q&A answers Unknown for it. Each re-ingest replaces a page's chunks by a generation token (new points are written before old ones are deleted, so a failure never empties the index); chunks carry `section_type`, `degree_level`, `country`, `generation` and `ingested_at`; an unknown value is an absent key, because Qdrant does not keep null payload values (§50).
+- **A30 (v1.11, decision R-3):** a production deploy is **one command** from the owner's machine (`scripts/deploy/deploy.ps1`): it performs the runbook procedure unchanged, prints PASS or FAIL per step, stops at the first failure with the rollback command, then runs the post-deploy checks. On Windows it needs `ssh` on the PowerShell 7 path and a `~/.ssh/config` entry for the VM key (runbook §18).
 
 ---
 
@@ -1011,6 +1036,8 @@ A newly discovered source is **never** authoritative until approved. MVP = manua
 
 *Amended 2026-10-25 (v1.7):* the country dimension must match **names and aliases** (for example "USA", "US", "United States", local-language names, and demonyms such as "Pakistani" for nationality) through a deterministic alias table with ISO codes as the canonical form, applied to both user input and stored values. As built, the filter compared exact strings, so "Germany" matched nothing. Storage-side normalisation: feature 004; alias matching: feature 005.
 
+*Amended 2026-12-07 (v1.11, feature 004, R-4):* storage-side normalisation is **delivered** for the host country (A28): new values are mapped case-insensitively to ISO codes through a table in code that 005's alias matching can reuse; nationality stays a requirement, never a country. Alias matching of users' input remains feature 005.
+
 **30.4 Coverage engine (measurable, not guaranteed):** derived from `source_registry` + `source_fetch_log`, exposes per country/region: configured sources · active sources · successfully checked · failed · last checked · **countries covered · universities covered · providers covered** · newly discovered candidates · verified opportunities · **coverage gaps**. Coverage spans both high-visibility destinations and **less-obvious countries/regions** (e.g., China, Norway, Morocco, other European/African/Asian/Middle-Eastern/Americas/Oceania sources). The UI states coverage as *measured*, and never claims "no scholarship missed" or 100% global coverage.
 
 ```
@@ -1034,6 +1061,8 @@ DISCOVER → EXTRACT → NORMALIZE → CLASSIFY → DEDUPLICATE → VERIFY(offic
 - **Classify (new):** degree level, funding type, provider type, country, field — rules + LLM tool for fuzzy.
 - **Deduplicate (new):** deterministic keys (name+university+intake) + vector similarity threshold for near-dupes.
 - **Validation rules:** required fields (name, degree_level, country, at least one official source, deadline-or-status) must be present/typed before `STORE`; missing required fields → held as incomplete, flagged, not published as fact.
+- *Amended 2026-12-07 (v1.11, feature 004, deviation D-2):* **INDEX** does not run for every ingested record. A listing-created record is indexed only when the confirmation step finds and fetches its **own page** (A29), because the listing page, or the source homepage stored as its URL, is not the record's page and would put unrelated text behind its Q&A answers. URL match still indexes the page the user gave.
+- *Amended 2026-12-07 (v1.11, feature 004):* **DEDUPLICATE** uses one shared name key (`core/names.py`: case, accents and spacing folded) for exact matches; a record that is only similar gets a `_possible_duplicate_of` marker and is never merged by guess (plan decision OQ-7). Existing duplicates are merged by the operator command `merge_duplicates` (dry-run by default; production had 0 groups on 2026-12-07).
 
 ---
 
@@ -1044,6 +1073,7 @@ DISCOVER → EXTRACT → NORMALIZE → CLASSIFY → DEDUPLICATE → VERIFY(offic
 - **Provenance on every record:** `scholarship_sources` stores source_id, url, retrieved_at, verified_at, verification_status (verified / unverified / conflicting), reliability, evidence_snippet.
 - **Lifecycle/freshness status (v1.2, first-class):** each scholarship carries `lifecycle_status` ∈ `newly_discovered · verified · unverified · updated · expired · closed · reopened · stale · source_unavailable`, plus `retrieved_at` / `last_verified_at` / `deadline`. Freshness is a first-class field, not an afterthought.
 - **Meaning of `verified` (Amended 2026-10-25, v1.7, ADR-0013):** `verified` requires that the scholarship's **own official page** was read and that a **deadline and eligibility** are present. A record only re-sighted on an approved listing page is **`listed`**, a weaker status, and is shown as such. This tightens ADR-0009, under which a re-sighting on a listing counted as confirmation; at the time of the gap analysis all 34 stored records were marked verified while none had a deadline. Implemented in feature 004.
+- *Delivered 2026-12-07 (v1.11, feature 004, ADR-0017):* the rule above is enforced (A27). The migration reclassified every stored `verified` row to `listed` (production: 56 listed and 1 unverified, 0 verified), and records are promoted one by one as the scheduled confirmation step succeeds. Its dry-run on 2026-12-07 found the own page of 28 of the 56 listed records (HEC); the other 28 have no detail link (17) or only an off-domain one (11, EACEA) and stay `listed`. Every stored fact keeps its evidence quote (`evidence_snippet`); the conflict policy runs on the live monitoring and confirmation paths (it was dormant before); a past deadline sets `expired` and a grounded closing sentence sets `closed`; a provider or fetch failure changes no record.
 - **Rule:** the system never presents unsupported claims as fact. If official info can't be confirmed → mark **unverified / could-not-confirm**, don't invent or guess. It does not invent facts, eligibility, spouse/dependent policy, funding, or deadlines.
 - **Conflict-resolution policy (when sources disagree):** prefer **official over third-party**, **more-recent over older**, **higher-reliability over lower**; if still unresolved → mark **conflicting** and surface both with sources rather than picking silently.
 
@@ -1155,7 +1185,7 @@ Every major capability, explicitly labeled. **MVP** = built first for personal u
 | Semi-automated candidate-source validation | **Production (Phase 5)** |
 | Large-scale source/country expansion | **Future/Advanced (Phase 6)** → *amended v1.7: pulled forward to feature 006 (ADR-0012)* |
 | LLM quota governance + cost-aware monitoring *(v1.7)* | **Production (feature 003)** — *delivered and deployed 2026-11-29 (v1.10)* |
-| Official-page verification + `listed` status *(v1.7)* | **Production (feature 004)** |
+| Official-page verification + `listed` status *(v1.7)* | **Production (feature 004)** | — *delivered and deployed 2026-12-06 (v1.11)*
 | Security hardening against §19 (roles, URL address check, least-privilege DB, credential and upload rules, audit log) *(v1.8)* | **Production (feature 010, first)** — *delivered and deployed 2026-11-20 (v1.9)* |
 | Agent layer on the OpenAI Agents SDK (five agents, chat route, MCP, checkpoints/HITL) *(v1.8)* | **Re-implementation of the MVP / Post-MVP agent capabilities (feature 011)** |
 | Live approval-gated portal submission | **Future/Advanced (Phase 6)** |
@@ -1514,9 +1544,9 @@ These decisions were taken after Phase 5 shipped, from a gap analysis of this bl
 
 ### ⚠️ NOT YET DEFINED — needs decision (introduced/confirmed by v1.7)
 1. **Paid LLM tier** — taken at feature 006 (ADR-0012); cost model to be measured first.
-2. **Embeddings provider** — the implementation uses Gemini embeddings; A2 and §21 say a local Hugging Face model. Decide which is canonical and update A2/§21 or the code.
-3. **DAAD, Stipendium Hungaricum, KAUST** — seeded but not monitored (`discovery_role=false`, robots review pending): enable, retire, or keep as verification-only (004 or 006 spec).
-4. **EACEA listing extraction** — 136/136 recent attempts yielded 0 grounded candidates; fix or retire in feature 004.
+2. **Embeddings provider** — the implementation uses Gemini embeddings; A2 and §21 say a local Hugging Face model. Decide which is canonical and update A2/§21 or the code. → *Decided (v1.11, 004 R-1):* embeddings stay on Gemini (§21).
+3. **DAAD, Stipendium Hungaricum, KAUST** — seeded but not monitored (`discovery_role=false`, robots review pending): enable, retire, or keep as verification-only (004 or 006 spec). → *Decided (v1.11, 004 R-2):* `discovery_role` stays `false`; the robots.txt review and any enabling move to feature 006.
+4. **EACEA listing extraction** — 136/136 recent attempts yielded 0 grounded candidates; fix or retire in feature 004. → *Resolved (v1.11, 004 D-1):* already fixed by feature 002 (defect T140); re-verified against production on 2026-12-04; no 004 work.
 
 **Net effect (v1.7):** the blueprint now states the **free-tier constraint and how it is governed**, a **stricter meaning of verified**, **operator-only source approval**, **country aliases**, and the **post-Phase-5 build order 003 → 004 → 006 → 005 → 007 → 008/009**, with every change traced to an ADR or the gap analysis. No agent, phase number or requirement ID was removed. Agent count remains **5**.
 
@@ -1554,9 +1584,9 @@ These changes follow the **full-project audit** (`docs/full-project-audit.md`, P
 
 ### ⚠️ NOT YET DEFINED — needs decision (introduced/confirmed by v1.8)
 1. **Paid LLM tier** — still at feature 006 (ADR-0012); 011 depends on it.
-2. **Embeddings provider** — decided in the 004 spec (§46 ⚠️ 2).
-3. **DAAD, Stipendium Hungaricum, KAUST** — 004 or 006 spec (§46 ⚠️ 3).
-4. **EACEA listing extraction** — 004 (§46 ⚠️ 4).
+2. **Embeddings provider** — decided in the 004 spec (§46 ⚠️ 2). → *Decided (v1.11, R-1).*
+3. **DAAD, Stipendium Hungaricum, KAUST** — 004 or 006 spec (§46 ⚠️ 3). → *Deferred to 006 (v1.11, R-2).*
+4. **EACEA listing extraction** — 004 (§46 ⚠️ 4). → *Resolved (v1.11, D-1).*
 5. **SMTP provider** for email alerts, and **how the least-privilege database role is created and used** — 010 spec. → *Decided (v1.9, D-4, §48):* SMTP provider: the owner's Gmail account, smtp.gmail.com port 587 (STARTTLS, verified certificate), authenticated with a Google App Password held only in the VM environment. Least-privilege database role: created with SQL (not the Neon console) as scholarship_app, used by the app over the pooled connection; migrations run as the owner over the direct connection. *(D-5, 2026-11-20:)* its password is set with `ALTER ROLE … WITH PASSWORD` over stdin, because Neon rejects psql's `\password`.
 6. **MCP fetch/search server providers** (A5) — 011 spec.
 7. **Search channel vs ADR-0005** — 006 spec.
@@ -1654,6 +1684,65 @@ Feature **003 LLM quota governance and cheap monitoring** (`specs/003-quota-gove
 ---
 
 *End of Master Blueprint v1.10 — 5 agents; features 010 and 003 delivered and deployed (security controls of §19 live; LLM quota governed in production); next: 004.*
+
+## 50. v1.11 Revision Notes — feature 004 delivered *(2026-12-07)*
+
+Feature **004 trustworthy scholarship records** (`specs/004-trustworthy-scholarship-records/`) was specified, planned and built with the spec-kit flow in five batches. The developer machine could not run the full suite (memory), so from Batch 3 on every batch was pushed to a temporary branch, run in full by the manager on Linux with Postgres 16 (UTC), `pip-audit` and the eval gate, and only then pushed to the feature branch; the last run (`4492f80`) was 2609 passed, 3 skipped, and GitHub Actions passed on every commit pushed to the feature branch. The branch was deployed on 2026-12-06 21:19 UTC with the new deploy script, and the owner fast-forwarded `main` (`8533f08 → 56394ec` for the deploy, `→ 4492f80` for the close-out). The decisions behind it are in **ADR-0013** (implemented as written), **ADR-0017** (new: official-page confirmation and evidence policy) and a dated amendment to **ADR-0009**.
+
+| # | Change | Modified/New | Section | Feature | Why (one line) | Source |
+|---|---|---|---|---|---|---|
+| 1 | v1.11 change theme | Modified | header | — | Records the delivery | 004 |
+| 2 | `listed` built; `country` = host country; three new tables; four new columns | Modified | §14 | 004 | Schema now matches the code | 004 data-model, migration `d7f3a1b8c906` |
+| 3 | Embeddings stay on Gemini; batches of at most 100 texts | Modified | §21 | 004 | Closes §46 ⚠️ 2 | R-1 |
+| 4 | 004 row: delivered; dated notes on the EACEA and T140 wording | Modified | §22 | 004 | Roadmap state; stale wording | deploy record, D-1 |
+| 5 | Assumptions A27–A30 | **New** | §27 | 004 | The verified rule, country, indexing and the deploy, as built | ADR-0017, R-3, R-4, D-2 |
+| 6 | Host-country normalisation delivered | Modified | §30.3 | 004 | Storage half of the country item is done | R-4 |
+| 7 | INDEX at confirmation; DEDUPLICATE by one name key | Modified | §31 | 004 | The listing page is not the record's page; merging by similarity would guess | D-2, OQ-7 |
+| 8 | `verified` rule enforced; production numbers | Modified | §32 | 004 | The rule is live | ADR-0017 |
+| 9 | Capability label: delivered | Modified | §36 | 004 | Label must match reality | 004 |
+| 10 | §46 ⚠️ 2–4 and §47 ⚠️ 2–4 marked decided or resolved | Modified | §46, §47 | 004 | Open items closed | R-1, R-2, D-1 |
+
+**004 decisions and deviations recorded here (the deviation stop rule, §23, requires them in the Blueprint and the PRD):**
+- **D-1** — EACEA's "zero grounded candidates" was already fixed by feature 002 (defect T140); re-verified against production on 2026-12-04; no 004 work. EACEA's fetch-failure rate (about 14% over 30 days, against HEC's about 0.5%) is a follow-up, not a 004 item.
+- **D-2** — a listing-created record is indexed when the confirmation step finds and fetches its own page, not when discovery finishes (A29, §31).
+- **R-1** — embeddings stay on Gemini (§21).
+- **R-2** — DAAD, Stipendium Hungaricum and KAUST keep `discovery_role=false`; the robots.txt review moves to 006.
+- **R-3** — a one-command deploy script that performs the runbook procedure unchanged (A30).
+- **R-4** — `country` is the host / study country; legacy values are kept unmapped in `country_raw` (A28).
+- **Found in production (2026-12-07):** (1) `reindex_chunks --apply` deletes **orphan** chunk points, whose scholarship row no longer exists (production had 14, on 2 pages; origin unknown, since no app path deletes scholarship rows except `merge_duplicates`, which merged none); (2) unknown chunk metadata is an **absent** payload key, because Qdrant does not keep null values (the test double now does the same); (3) deploy-script fixes from the owner's first Windows run: an explicit final `exit`, so the CRLF that Windows PowerShell appends when it pipes to `ssh` is never run (T590); the Windows `ssh` prerequisites (runbook §18); a refusal of empty secret input before anything runs (T592); and a shellcheck directive valid on 0.9 to 0.11. Items (1) and (2) are on `main` and run from the next deploy; the 14 orphan points stay in production until then.
+
+**Plan decisions worth naming at architecture level (approved 2026-12-04):** the official URL is replaced only on promotion (OQ-2); an alert may fire for a `listed` record whose only unknown hard criterion is the deadline, and shows its status (OQ-3); dropped alert pairs are counted (`alerts_dropped`), with no retry queue (OQ-4); `listing_complete` stays unset, so absence from a listing never closes a record (OQ-5); a near-duplicate is only marked (OQ-7); an off-domain detail link leaves the record `listed` until 006 (OQ-8).
+
+**Lessons recorded for later features (process, not architecture):**
+- A test double can hide real behaviour: the fake Qdrant kept null values that real Qdrant drops, so every test passed while production reported "missing metadata". When production differs, prove it read-only, make the fake match, then fix.
+- CI on Linux cannot see Windows-only behaviour (the trailing CRLF). Every deploy starts with a dry run on the owner's machine; it caught this before the real run.
+- The full suite is run independently of the worker for every batch, and a partial run is never reported as the whole one. A linter pass caught one vacuous test (literal backspace bytes in a regex) that green tests had hidden.
+- Secrets are entered through masked prompts or moved from the VM into a shell variable over `ssh`, never pasted into a remote shell. Both account passwords were reset on 2026-12-07 with the runbook procedure (the unaudited stopgap of §49).
+
+### Consistency audit (v1.11)
+- **Agent count stays 5** — 004 changed no agent; the confirmation step, the maintenance commands and the deploy script are a workflow step, operator commands and tooling. ✅
+- **Groundedness stricter** — `verified` now needs the record's own page and quoted evidence; the model's confidence is ignored; a fact without a re-found quote stays `unknown`. ✅
+- **Governance kept** — pages are found only inside approved registry domains and prefixes; an off-domain link never verifies; A10 and the operator rules of 010 are unchanged. ✅
+- **Free-tier stance kept** — every confirmation extraction and embedding passes the 003 budget's backfill class; an unchanged page is not extracted again. ✅
+- **ADRs** — ADR-0013 implemented as written; ADR-0017 new; ADR-0009 amended (dated, original text kept); ADR-0010…0012 and 0014…0016 stand. ✅
+- **Behaviour kept** — matching verdicts and the conflict-resolution rules are unchanged (a hash test pins `conflict_resolution.py`); student routes are unchanged except that a listing-only record now reads `listed`. ✅
+- **Nothing deleted** — every v1.10 sentence is kept; the stale §22 wording is annotated with dated notes, not removed. ✅
+
+### ⚠️ NOT YET DEFINED — needs decision (introduced/confirmed by v1.11)
+1. **Paid LLM tier** (§47 ⚠️ 1) — at feature 006. MCP providers, the search channel, the Deep CI key and eval thresholds (§47 ⚠️ 6–9) — unchanged. The external MCP server for Claude / ChatGPT (§48 ⚠️ 4) still awaits the owner.
+2. **Document storage backup** and **a domain name** — unchanged (§48 ⚠️ 2–3).
+3. **Deterministic extraction rules** still shipped disabled, and the **monitoring tick interval** still 360 minutes (the start-up log at the 004 deploy shows both unchanged). The 60-minute decision (003 task T326, due about 2026-12-06) is overdue and should be taken before 006 adds sources.
+4. **14 orphan chunk points** stay in production until `reindex_chunks --apply` runs from an image that contains T591 (after the next deploy).
+5. **URL match on a homepage** — `get_by_official_url` returns the first record with a given URL, and 57 listing-created rows share 2 homepage URLs, so a URL match on a homepage can return an unrelated record. Not designed yet (005 or 006).
+6. **EACEA fetch failures** (about 14%) and **off-domain detail links** (11 EACEA records stay `listed`) — 006.
+7. **Alert e-mail** (post-deploy check 7) was not re-confirmed after the 004 deploy; confirm it on the next alert.
+8. **Account recovery** is still the unaudited VM-side password reset (§49); no audited in-product path is scheduled.
+
+**Net effect (v1.11):** a stored scholarship now says honestly what is known about it: `verified` only after its own official page was found, fetched and quoted for a deadline and eligibility; `listed` otherwise; every fact with its evidence quote; one record per scholarship; Q&A chunks only from the record's own page, replaced cleanly on each ingest; `country` with one meaning. A production deploy is one checked command. Build order unchanged: 003 and 004 delivered → **006** → 005 → 011 → 007 → 008/009. Agent count remains **5**.
+
+---
+
+*End of Master Blueprint v1.11 — 5 agents; features 010, 003 and 004 delivered and deployed (security controls of §19 live; LLM quota governed; `verified` means confirmed on the record's own official page); next: 006.*
 
 <!-- The section below is a separate document type (PRD). It defines WHAT/WHY at the product and agent-behavior level. It does not replace or duplicate the architecture defined above. -->
 

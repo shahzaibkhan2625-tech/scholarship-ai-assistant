@@ -2,10 +2,10 @@
 
 | Field | Value |
 |---|---|
-| PRD version | v1.4 (FINAL, amended) |
-| Status | **FINAL / LOCKED** — all 8 Open Decisions approved & incorporated (Stage 1 complete); **amended 2026-10-25 (v1.1)** with 4 post-Phase-5 decisions OD-9…OD-12, see §34; **amended 2026-10-27 (v1.2)** after the full-project audit with 3 decisions OD-13…OD-15, see §35; **amended 2026-11-21 (v1.3)** after feature 010 shipped with decision OD-16 (010 D-1…D-4), see §36; **amended 2026-11-30 (v1.4)** after feature 003 shipped with decision OD-17 (003 D-1…D-2), see §37 |
-| Last updated | 2026-11-30 (v1.4); 2026-11-21 (v1.3); 2026-10-27 (v1.2); 2026-10-25 (v1.1); v1.0 locked 2026-09-05 |
-| Source of truth | Master Blueprint v1.10 (architecture; v1.0 was written against v1.5) — this PRD does not redesign it |
+| PRD version | v1.5 (FINAL, amended) |
+| Status | **FINAL / LOCKED** — all 8 Open Decisions approved & incorporated (Stage 1 complete); **amended 2026-10-25 (v1.1)** with 4 post-Phase-5 decisions OD-9…OD-12, see §34; **amended 2026-10-27 (v1.2)** after the full-project audit with 3 decisions OD-13…OD-15, see §35; **amended 2026-11-21 (v1.3)** after feature 010 shipped with decision OD-16 (010 D-1…D-4), see §36; **amended 2026-11-30 (v1.4)** after feature 003 shipped with decision OD-17 (003 D-1…D-2), see §37; **amended 2026-12-07 (v1.5)** after feature 004 shipped with decision OD-18 (004 D-1, D-2, R-1…R-4), see §38 |
+| Last updated | 2026-12-07 (v1.5); 2026-11-30 (v1.4); 2026-11-21 (v1.3); 2026-10-27 (v1.2); 2026-10-25 (v1.1); v1.0 locked 2026-09-05 |
+| Source of truth | Master Blueprint v1.11 (architecture; v1.0 was written against v1.5) — this PRD does not redesign it |
 | Document type | Product requirements (WHAT / WHY). Architecture (HOW) stays in the Blueprint. |
 
 **Truth hierarchy.** Blueprint > PRD for structural/architecture decisions; PRD defines product behavior and scope. Section references like *(BP §n)* point to the Master Blueprint for traceability. Requirement IDs (`FR-*`, `NFR-*`) are for downstream Spec-Driven Development.
@@ -80,6 +80,7 @@ Per Blueprint capability labels *(BP §36)*, the MVP includes:
   - *Amended 2026-10-25 (v1.1, OD-10):* large-scale source/country expansion is **pulled forward** to feature 006, built after quota governance (003) and trustworthy records (004). Live submission and SaaS multi-tenancy/billing/quotas stay Future *(BP §22, ADR-0012)*.
   - *Amended 2026-10-27 (v1.2, OD-13, OD-14):* after the full-project audit two features are added: **010 security hardening** (closes the NFR-SEC gaps; runs first) and **011 agent layer** (re-implements as genuine agents the behaviour already required by FR-ROUTE, FR-AGENTIC and FR-APP; runs after 005). Build order: **010 → 003 → 004 → 006 → 005 → 011 → 007 → 008/009** *(BP §22 amended order, ADR-0015)*.
   - *Amended 2026-11-21 (v1.3):* **010 is delivered** — deployed 2026-11-20, all post-deploy checks passed. Next: 003 *(BP §22 status update, §48)*.
+  - *Amended 2026-12-07 (v1.5):* **003 and 004 are delivered** — 003 deployed 2026-11-29, 004 deployed 2026-12-06. Next: 006 *(BP §22 status updates, §49, §50)*.
 
 ## 10. Core User Journeys
 
@@ -100,6 +101,7 @@ Grouped below in §12–§22. Each capability has **Input → Processing → Out
 ## 12. Scholarship Intelligence Requirements  (`FR-INTEL`)
 
 - **FR-INTEL-1** The product shall represent, **where applicable**, per scholarship: name, provider, country, university, program, degree level (BS/MS/PhD/other), field, funding type (see FR-INTEL-5 classification), tuition coverage (amount/percentage where available), stipend, accommodation, travel/airfare, health insurance, visa information, spouse/dependent policy & family benefits, eligibility, nationality restrictions, academic/GPA requirements, IELTS/TOEFL/PTE, GRE/GMAT, age restrictions, work experience, application fee, deadline, intake, required documents, application procedure/method, official application URL, official scholarship URL, official source, opening date, current/closing status, conditions, exceptions, notes *(BP §14)*.
+  - *Amended 2026-12-07 (v1.5, OD-18 / R-4):* **country** means the **host / study-destination country** of the scholarship. The nationalities a scholarship accepts are an eligibility requirement (nationality restrictions), never its country. A scholarship held in several countries lists them all; a group or region name (e.g. "Commonwealth countries") is kept as stated and never expanded into member countries; a value whose meaning was never confirmed is kept as recorded and not reinterpreted (FR-INTEL-3).
 - **FR-INTEL-2** No scholarship is assumed to contain every field. Each field carries a **value-status**: `known / unknown / not_applicable / conditional / conflicting`, plus a confidence and provenance *(BP §14)*.
 - **FR-INTEL-3** Missing information is stored/shown as `unknown` and **never guessed** *(BP §14, §32)*.
 - **FR-INTEL-4** Each record carries source provenance and a **last-verified date** *(BP §32)*.
@@ -120,6 +122,7 @@ Grouped below in §12–§22. Each capability has **Input → Processing → Out
 - **FR-DISC-2** The product shall **not** rely on unrestricted random web search as its primary strategy *(BP §2, §29)*.
 - **FR-DISC-3** A **human-defined, controlled Source Registry** shall define trusted sources and their rules; runtime AI/tools operate only within those boundaries *(BP §29)*.
 - **FR-DISC-4** Discovery shall support: source discovery, extraction, normalization, deduplication, official-source verification, freshness tracking, expired/closed handling, newly discovered opportunities, and country/source coverage tracking *(BP §31, §32, §30.4)*.
+  - *Amended 2026-12-07 (v1.5, OD-18):* the same scholarship seen under slightly different names (case, accents, spacing) is kept as **one record**; a record that only looks similar is flagged for review and never merged by guess.
 - **FR-DISC-5** Newly discovered sources become **candidates** requiring governed approval; they are never treated as authoritative automatically *(BP §29)*.
 - **FR-DISC-6** Discovery shall support systematic query dimensions (country, university, degree level, field, nationality, funding type, intake, requirements, deadlines) rather than a single generic query *(BP §30.3)*.
 - **FR-DISC-7** The product shall **not** claim 100% global coverage; it shall target maximum practical coverage with measurable metrics (§21) *(BP §30.4)*.
@@ -152,6 +155,7 @@ Grouped below in §12–§22. Each capability has **Input → Processing → Out
 - **FR-QA-1** The user shall be able to ask about eligibility, funding, stipend, accommodation, visa, spouse/dependents, required tests, GPA, documents, deadline, application process, conditions/exceptions *(BP §34)*.
 - **FR-QA-2** Answers shall be **grounded in verified scholarship information**, structured, and controlled — not unrestricted generic LLM output *(BP §32, §34)*.
 - **FR-QA-3** When information cannot be verified, the answer shall state **could-not-confirm / Unknown** rather than guess *(BP §32)*.
+  - *Amended 2026-12-07 (v1.5, OD-18 / D-2):* answers about a discovered scholarship come only from **its own confirmed official page**; until that page is found the answer is Unknown, never text from a listing page or from another scholarship.
 
 ## 18. Document & Application Requirements  (`FR-DOC`, `FR-GEN`)
 
@@ -191,6 +195,7 @@ Grouped below in §12–§22. Each capability has **Input → Processing → Out
 - **FR-VERIFY-6** A **failed source retrieval shall not** be interpreted as "no scholarship exists"; failures are logged and retried per policy *(BP §33)*.
 - **FR-VERIFY-7** When sources conflict, a defined **conflict-resolution rule** shall prefer the current official source (then more-recent, then higher-reliability); unresolved conflicts are surfaced, not silently chosen *(BP §32)*.
 - **FR-VERIFY-8 (v1.1, OD-11)** A record shall be labelled **`verified`** only when confirmed on the scholarship's **own official page** with a **deadline and eligibility** present. A record seen only on a listing page shall carry the weaker status **`listed`** and be shown as such; the lifecycle states in FR-VERIFY-5 remain *(BP §32, ADR-0013, feature 004)*.
+  - *Delivered 2026-12-07 (v1.5, OD-18):* "confirmed on its own official page" means the page was found from an approved source's listing by a link naming the scholarship, inside that source's approved domain; it was fetched; and the deadline (a date, or a stated rolling / not-applicable state) and at least one eligibility requirement were each supported by a quote found word for word on that page. The AI's own confidence never counts. A record whose page cannot be found this way, or is on another domain, stays `listed`. Every stored fact keeps its supporting quote. A past deadline marks the record expired, a closing statement on its page marks it closed, and a failed fetch or AI failure changes no record.
 - **FR-VERIFY-9 (v1.1, OD-9)** A failure of the **AI/LLM provider** (quota exhausted, outage, unparseable response) shall be recorded distinctly, shall **not** mark the source as failing or change existing records, and shall **not** be shown as "no scholarship found" (extends FR-VERIFY-6) *(BP §33, ADR-0014)*. *Delivered in 003 (v1.4): every LLM-backed route answers any provider failure with a 503 and a retry time, never a 500 (widened by 003 D-2).*
 - **FR-COV-1** The product shall expose **measurable coverage**: registered/active/checked/failed sources, last-checked, countries/universities/providers covered, new candidates, verified opportunities, and coverage gaps *(BP §30.4)*.
 
@@ -247,7 +252,7 @@ Derived from Blueprint-defined measurables. **(OD-4, approved)** The product goa
 - **KPI-8 Groundedness:** anti-hallucination pass rate; % answers with evidence; % unconfirmable correctly labeled Unknown *(BP §25, §34)*.
 - **KPI-9 System failure/retry rate:** source/API/extraction/verification failure and retry counts *(BP §33)*.
 - **KPI-10 AI quota use (v1.1):** LLM requests per day by priority class against the allowance; requests skipped as unchanged; requests deferred *(BP §35, feature 003)*. *Measurable since 003 (v1.4)* at the operator-only `GET /monitoring/budget` route.
-- **KPI-11 Verified share (v1.1):** % of stored scholarships that are `verified` under FR-VERIFY-8, versus `listed` *(feature 004)*.
+- **KPI-11 Verified share (v1.1):** % of stored scholarships that are `verified` under FR-VERIFY-8, versus `listed` *(feature 004)*. *Measurable from 2026-12-07 (v1.5):* `GET /coverage` reports listed and verified counts separately (post-deploy check 17); at the 004 deploy every record was `listed` or `unverified` and none `verified`, and records are promoted as their own pages are confirmed.
 
 ## 29. Acceptance Criteria (product-level, from phase DoDs)
 
@@ -297,6 +302,7 @@ All 8 decisions are **approved and incorporated**. None remain open at the produ
 | OD-15 *(v1.2, 2026-10-27)* | A capability counts as delivered only when it is reachable from an entry point and tested from it | §29 AC-6 |
 | OD-16 *(v1.3, 2026-10-29)* | Security hardening scope fixed by the owner: redirect-aware address check including candidate validation; operator-only reads of fetch logs, monitoring run detail and candidate validations; operator grants audited; Gmail (App Password) as the mail provider | §9, §14 FR-DISC-8, §26 NFR-SEC-4, NFR-SEC-7 (ADR-0016) |
 | OD-17 *(v1.4, manager decisions during 003 specification)* | Quota-governance scope fixed: the `source_rules set` operator command is an audited action; the temporary-unavailable answer (HTTP 503 + retry time) covers any provider failure on a user-facing route, not only an exhausted allowance | §22 FR-VERIFY-9, §26 NFR-SEC-7, §27 NFR-REL-4 (ADR-0014 amendments D-1, D-2) |
+| OD-18 *(v1.5, manager decisions 2026-12-04 under the owner's "best option, no compromise" delegation)* | Trustworthy-records scope fixed: `country` is the host / study country and legacy values are kept unmapped (R-4); a discovered record is indexed for Q&A only when its own page is confirmed (D-2); embeddings provider unchanged (R-1); DAAD, Stipendium Hungaricum and KAUST stay discovery-off until 006 (R-2); one-command deploy (R-3); the EACEA zero-candidate item was already resolved by 002 (D-1) | §12 FR-INTEL-1, §14 FR-DISC-4, §17 FR-QA-3, §22 FR-VERIFY-8, §28 KPI-11 (ADR-0013, ADR-0017) |
 
 **Remaining operational (non-blocking) configuration** — not product Open Decisions: exact numeric KPI targets and per-source freshness windows (set during operations, per OD-4); the concrete initial seed source list (set under governance, per OD-5). These are intentionally deferred and do **not** block PRD lock.
 
@@ -338,6 +344,7 @@ All 8 decisions are **approved and incorporated**. None remain open at the produ
 | Amended roadmap 010 → … → 008/009 *(v1.2)* | §22 (amended build order), §47 |
 | 010 delivered; OD-16 *(v1.3)* | §14, §19, §20, §22 status update, §27 A22–A25, §48; ADR-0016 |
 | 003 delivered; OD-17 *(v1.4)* | §14, §21, §22 status update, §27 A26, §33, §35, §36, §49; ADR-0014 |
+| 004 delivered; OD-18 *(v1.5)* | §14, §21, §22 status update, §27 A27–A30, §30.3, §31, §32, §36, §50; ADR-0013, ADR-0017, ADR-0009 (amended) |
 
 ## 34. Amendments — v1.1 *(2026-10-25)*
 
@@ -417,6 +424,26 @@ Feature **003 LLM quota governance and cheap monitoring** shipped: merged on 202
 
 **v1.4 consistency audit:** no requirement was removed or weakened; NFR-SEC-7 and FR-VERIFY-9 became stricter (one more audited action, one more failure kind answered safely); the free-tier constraint (C-5) is now an enforced gate, not only an assumption; student-facing capabilities (matching, Q&A, alerts) are unchanged; the deterministic extraction rules this feature built are shipped disabled, so no groundedness rule (NFR-2, NFR-REL-6) is weakened; architecture details (the budget gate's internals, the database tables) stay in the Blueprint (C-4). No contradiction found.
 
+## 38. Amendments — v1.5 *(2026-12-07)*
+
+Feature **004 trustworthy scholarship records** shipped: deployed on 2026-12-06, every automated post-deploy check passed (3 manual), and `main` was updated on 2026-12-07. The decisions taken while specifying and building it are recorded as one product decision, OD-18 (004 spec D-1, D-2 and the manager decisions R-1…R-4). It is added without changing or deleting any earlier requirement; existing IDs are unchanged. (R-1 embeddings, R-3 deploy automation and the deviations found in production are architecture or operations and are recorded only in the Blueprint, §50.)
+
+| # | Change | Section | Decision | Why (one line) |
+|---|---|---|---|---|
+| 1 | Version, status, date, source of truth → Blueprint v1.11 | header | — | Records the amendment |
+| 2 | 003 and 004 delivered | §9 | — | Roadmap state |
+| 3 | FR-INTEL-1: country = host / study country | §12 | OD-18 (R-4) | Stored values mixed host country and eligible nationality |
+| 4 | FR-DISC-4: one record per scholarship; similar records flagged, never merged by guess | §14 | OD-18 | Duplicates existed; merging by similarity would guess |
+| 5 | FR-QA-3: answers only from the record's own confirmed page | §17 | OD-18 (D-2) | A listing page is not the record's page |
+| 6 | FR-VERIFY-8: delivered, with what "confirmed" means | §22 | OD-18 | The rule is now enforced and testable |
+| 7 | KPI-11: measurable | §28 | — | Listed and verified are counted separately |
+| 8 | OD-18 | §32 | — | Decision record |
+| 9 | Traceability row | §33 | — | Each new item traces to the Blueprint |
+
+**Roadmap (product view):** ~~010~~ delivered → ~~003~~ delivered → ~~004~~ delivered → 006 coverage at scale → 005 matching for any profile → 011 agent layer → 007 application assistance → 008 frontend / 009 evals & KPIs.
+
+**v1.5 consistency audit:** no requirement was removed or weakened; FR-VERIFY-8 and FR-QA-3 became stricter (own-page evidence; no answers from listing text); FR-INTEL-1 gains a definition, not a new field; the no-guess rules (FR-INTEL-3, FR-QA-3) are applied to legacy country values and to records whose page is not found; the EACEA item (D-1) needed no requirement; student-facing matching verdicts are unchanged. No contradiction found.
+
 ---
 
 # PRD Validation Report (Stage 1 — Final)
@@ -445,6 +472,6 @@ No contradictions. Audit checks performed and passed:
 **5. Readiness**
 The PRD is internally consistent, standalone, and requires no chat history to understand. All approved decisions are incorporated with preserved requirement IDs and traceability.
 
-**PRD STATUS: FINAL / LOCKED ✅** (Stage 1 complete — consistency audit passed.) **Amended to v1.1 on 2026-10-25** (OD-9…OD-12, §34; v1.1 consistency audit passed). **Amended to v1.2 on 2026-10-27** (OD-13…OD-15, §35; v1.2 consistency audit passed). **Amended to v1.3 on 2026-11-21** (OD-16, §36; v1.3 consistency audit passed). **Amended to v1.4 on 2026-11-30** (OD-17, §37; v1.4 consistency audit passed).
+**PRD STATUS: FINAL / LOCKED ✅** (Stage 1 complete — consistency audit passed.) **Amended to v1.1 on 2026-10-25** (OD-9…OD-12, §34; v1.1 consistency audit passed). **Amended to v1.2 on 2026-10-27** (OD-13…OD-15, §35; v1.2 consistency audit passed). **Amended to v1.3 on 2026-11-21** (OD-16, §36; v1.3 consistency audit passed). **Amended to v1.4 on 2026-11-30** (OD-17, §37; v1.4 consistency audit passed). **Amended to v1.5 on 2026-12-07** (OD-18, §38; v1.5 consistency audit passed).
 
 *Scope note:* Excludes architecture, implementation specs, and code, per request. Ready to derive/confirm the Master Blueprint and subsequent Spec-Driven artifacts in a later stage.
