@@ -20,6 +20,7 @@ ALLOW_LIST = {
     "app/api/profile.py:_extract_text_from_upload": "import_cv PDF parsing only (pypdf); touches no database",
     "app/core/db_role_check.py:check_db_role": "one read-only SELECT on its own start-up connection, closed on exit; returns without writing",
     "app/core/metrics.py:collect": "own `with factory()` session for the budget gauges; closed on exit and never reused",
+    "app/core/llm.py:_report_usage": "calls the installed usage recorder, which writes in its own short `with` session closed on exit (never the caller's session); a failure is logged by class and swallowed so measurement never breaks a provider call (006 FR-TOKEN-3)",
     "app/data/repositories/db.py:safe_rollback": "the handler for a failing rollback itself; it issues no further statement on the session",
     "app/main.py:lifespan": "start-up/shutdown hooks; each runs on its own connection or session that is closed on exit",
     "app/rag/embed.py:ingest_document": "the try body is one vector-store delete call (no Session); the new chunks are already stored, a failure only leaves the old ones in place and the next ingest removes them",

@@ -77,6 +77,7 @@ from sqlalchemy.orm import Session
 from app.core import metrics
 from app.core.config import settings
 from app.core.llm_gate import LlmError, LlmPriorityMissing, Priority, llm_priority
+from app.core.llm_usage import llm_source
 from app.core.logging import bind_log_context, log_context, reset_log_context
 from app.core.names import name_key
 from app.data.repositories import (
@@ -529,19 +530,20 @@ def _monitor_one_source(
             return False
 
         baseline = _previous_items_found(db, source)
-        result = fetch_and_extract_listing(
-            db,
-            source_id,
-            None,
-            monitoring_run_id=run.id,
-            bypass_cache=True,
-            skip_failing_transition=True,
-            allow_failing=True,
-            fetch=fetch,
-            extract_listing=extract_listing,
-            sleep=sleep,
-            clock=clock,
-        )
+        with llm_source(source_id):  # 006 FR-TOKEN-1: the tokens of this check are attributed to this source
+            result = fetch_and_extract_listing(
+                db,
+                source_id,
+                None,
+                monitoring_run_id=run.id,
+                bypass_cache=True,
+                skip_failing_transition=True,
+                allow_failing=True,
+                fetch=fetch,
+                extract_listing=extract_listing,
+                sleep=sleep,
+                clock=clock,
+            )
         if result.status == "unchanged":
             # 003 FR-SKIP-2/6: the page is the one already extracted. A successful, cheap check: touch it
             # and apply the healthy transition, and nothing else. No change detection, no

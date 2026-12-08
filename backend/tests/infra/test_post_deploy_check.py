@@ -87,6 +87,10 @@ class FakeSite:
             if not is_operator:
                 return httpx.Response(403, json={"detail": "Operator access required"})
             return httpx.Response(200, json={"request_types": {"generate": {"allowance": 20, "used": {"monitoring": 1}}}})
+        if path == "/monitoring/usage":  # 006 check 22
+            if not is_operator:
+                return httpx.Response(403, json={"detail": "Operator access required"})
+            return httpx.Response(200, json={"days": []})
         if path == "/monitoring/runs" and request.method == "POST":
             status = self.run_status_for_operator if is_operator else self.run_status_for_check_account
             return httpx.Response(status, json={"id": "run-1", "status": "running"})
@@ -141,6 +145,11 @@ class FakeSql:
     def listed_record_id(self, url):
         self.urls.append(url)
         return None  # none exists: check 18 is manual
+
+    # 006 checks 22-23 (their own tests: tests/scripts/test_post_deploy_check_006.py)
+    def measured_usage_count(self, url):
+        self.urls.append(url)
+        return 0  # no generate call has run yet: check 23 is manual
 
 
 @pytest.fixture
@@ -251,9 +260,10 @@ def test_main_exits_zero_when_nothing_failed_and_prints_one_line_per_check(pdc, 
     out = capsys.readouterr().out
     assert code == 0
     lines = [line for line in out.splitlines() if line.startswith(("PASS", "FAIL", "MANUAL"))]
-    assert len(lines) == 19  # 010's eight checks, 003's five and 004's six
+    assert len(lines) == 21  # 010's eight checks, 003's five, 004's six and 006 B1's two (22, 23; 20-21 and 24-29 come later)
     numbers = [int(line.split(".")[0].split()[-1]) for line in lines]
-    assert numbers == list(range(1, 20))  # 004 (T588): the script's own main prints checks 14-19 after 003's thirteen
+    assert numbers == list(range(1, 20)) + [22, 23]  # 004 (T588): checks 14-19 after 003's thirteen; 006 B1 adds 22 and 23
+    assert next(line for line in lines if " 22." in line).startswith("PASS") and next(line for line in lines if " 23." in line).startswith("MANUAL")
     assert next(line for line in lines if " 18." in line).startswith("MANUAL")  # no listed record in the fake database
     assert next(line for line in lines if " 14." in line).startswith("PASS") and next(line for line in lines if " 19." in line).startswith("MANUAL")
 

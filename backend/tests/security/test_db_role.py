@@ -79,6 +79,8 @@ def test_dml_works_on_every_application_table(app_engine):
             for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
                 if table == "audit_log" and privilege in ("UPDATE", "DELETE"):
                     continue  # append-only (US6); covered by test_audit_append_only.py
+                if table == "llm_usage" and privilege == "UPDATE":
+                    continue  # 006: a usage row is written once and never edited; the role script revokes UPDATE (tests/migrations/test_app_role_privileges_006.py)
                 allowed = conn.execute(
                     text("SELECT has_table_privilege(current_user, :t, :p)"),
                     {"t": f'public."{table}"', "p": privilege},

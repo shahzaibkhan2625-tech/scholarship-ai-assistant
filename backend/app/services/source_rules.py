@@ -211,8 +211,10 @@ def _install_gate() -> None:
     from app.core.config import settings
     from app.core.llm_gate import install_gate
     from app.services.llm_budget import BudgetConfig, DbLlmGate
+    from app.services.llm_usage import install_db_usage_recorder
 
     install_gate(DbLlmGate(BudgetConfig.from_settings(settings)))
+    install_db_usage_recorder()  # 006: the CLI measures its provider calls too
 
 
 def _cmd_record_snapshot(args: argparse.Namespace) -> int:

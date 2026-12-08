@@ -5,18 +5,29 @@ covers the governed set `run_source_monitor` loads itself."""
 
 import logging
 import uuid
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_operator
+from app.core.budget_day import budget_day
+from app.core.config import settings
 from app.data.repositories import monitoring_repo
 from app.data.repositories.db import SessionLocal, get_db
 from app.models.monitoring import MonitoringTrigger
 from app.models.user import User
-from app.schemas.monitoring import BudgetRequestType, BudgetSource, BudgetView, MonitoringRunDetail, MonitoringRunRead
+from app.schemas.monitoring import (
+    BudgetRequestType,
+    BudgetSource,
+    BudgetView,
+    MonitoringRunDetail,
+    MonitoringRunRead,
+    UsageView,
+)
 from app.schemas.source import SourceFetchLogRead
-from app.services import llm_budget
+from app.services import llm_budget, llm_usage
 from app.workflows.source_monitor.graph import run_source_monitor
 
 logger = logging.getLogger(__name__)
@@ -66,6 +77,37 @@ def get_budget_view(
         request_types=request_types,
         sources=[BudgetSource(**vars(row)) for row in sources],
     )
+
+
+@router.get(
+    "/monitoring/usage",
+    response_model=UsageView,
+    responses={
+        403: {"description": "operator access required"},
+        422: {"description": "a bad day, group_by or sources value"},
+    },
+)
+def get_usage_view(
+    from_: date | None = Query(None, alias="from", description="first budget day (default: six days before `to`)"),
+    to: date | None = Query(None, description="last budget day (default: today, budget timezone)"),
+    group_by: str | None = Query(None, description="comma list of day, request_type, priority_class, source"),
+    sources: int | None = Query(None, ge=1, description="project the daily calls for this many sources (an estimate)"),
+    current_user: User = Depends(require_operator),
+    db: Session = Depends(get_db),
+) -> UsageView:
+    """006 FR-TOKEN-4/5: token measurement and the paid-tier decision input, read-only. Numbers only (no prompt, reply or
+    page text); the cost is computed only when unit prices are configured; it states measurements, never a recommendation."""
+    today = budget_day(datetime.now(timezone.utc), ZoneInfo(settings.llm_budget_timezone))
+    last = to or today
+    first = from_ or llm_usage.default_window(last)[0]
+    if first > last:
+        raise HTTPException(status_code=422, detail="`from` must not be after `to`")
+    groups = [g.strip() for g in group_by.split(",") if g.strip()] if group_by else None
+    if groups is not None and (not groups or any(g not in llm_usage.GROUPS for g in groups)):
+        raise HTTPException(
+            status_code=422, detail="group_by must list: " + ", ".join(llm_usage.GROUPS)
+        )
+    return UsageView(**llm_usage.build_report(db, from_=first, to=last, group_by=groups, sources=sources))
 
 
 @router.get("/monitoring/runs", response_model=list[MonitoringRunRead])

@@ -63,6 +63,16 @@ BEGIN
   END IF;
 END $$;
 
+-- 6b. LLM usage rows (006, table exists once the 006 B1 migration has run): written once, never edited. The blanket
+--     grants above give the app role UPDATE on every table, so it is revoked here; SELECT, INSERT and DELETE stay (the
+--     retention job deletes old days as the app role).
+DO $$
+BEGIN
+  IF to_regclass('public.llm_usage') IS NOT NULL THEN
+    REVOKE UPDATE, TRUNCATE ON TABLE llm_usage FROM scholarship_app;
+  END IF;
+END $$;
+
 -- 7. Verify (expect: all false except the first row's rolcanlogin).
 SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls
 FROM pg_roles WHERE rolname = 'scholarship_app';

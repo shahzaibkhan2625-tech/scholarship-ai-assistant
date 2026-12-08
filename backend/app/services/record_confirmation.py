@@ -386,9 +386,11 @@ def status_report(db: Session) -> dict:
 
 def _install_gate() -> None:
     from app.services.llm_budget import BudgetConfig, DbLlmGate
+    from app.services.llm_usage import install_db_usage_recorder
     from app.core.llm_gate import install_gate
 
     install_gate(DbLlmGate(BudgetConfig.from_settings(settings)))
+    install_db_usage_recorder()  # 006: the CLI measures its provider calls too
 
 
 def _cmd_status(args: argparse.Namespace) -> int:

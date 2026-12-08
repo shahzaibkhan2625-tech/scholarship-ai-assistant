@@ -37,7 +37,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.data.repositories import llm_budget_repo, source_repo
+from app.data.repositories import llm_budget_repo, llm_usage_repo, source_repo
 from app.models.source import FetchStatus, SourceFetchLog
 
 logger = logging.getLogger(__name__)
@@ -165,10 +165,14 @@ def prune_ledger(
         raise ValueError("retention_days must be >= 1")
     cutoff = (today or datetime.now(timezone.utc).date()) - timedelta(days=retention_days)
     if dry_run:
+        logger.info("usage retention would delete %s row(s)", llm_usage_repo.count_older_than(db, cutoff))
         return llm_budget_repo.count_older_than(db, cutoff)
     deleted = llm_budget_repo.prune_older_than(db, cutoff)
+    usage_deleted = llm_usage_repo.prune_older_than(db, cutoff)  # 006: the usage rows share the ledger's window
     db.commit()
-    logger.info("ledger retention deleted %s row(s) (cutoff day %s)", deleted, cutoff.isoformat())
+    logger.info(
+        "ledger retention deleted %s row(s) and %s usage row(s) (cutoff day %s)", deleted, usage_deleted, cutoff.isoformat()
+    )
     return deleted
 
 

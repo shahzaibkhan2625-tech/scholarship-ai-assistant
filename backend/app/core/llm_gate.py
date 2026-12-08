@@ -185,3 +185,18 @@ def install_gate(gate: LlmGate | None) -> None:
 
 def get_gate() -> LlmGate:
     return _installed if _installed is not None else _CLOSED
+
+
+# 006 (FR-TOKEN-1, FR-TOKEN-3): the usage recorder lives beside the gate. It is an observer: with none installed every
+# call still works and nothing is recorded, and nothing it does can change an admission decision. The type is
+# `app.core.llm_usage.UsageRecorder`; it is not imported here so the gate registry stays free of the usage module.
+_usage_recorder = None
+
+
+def install_usage_recorder(recorder) -> None:
+    global _usage_recorder
+    _usage_recorder = recorder
+
+
+def get_usage_recorder():
+    return _usage_recorder

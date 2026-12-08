@@ -66,3 +66,22 @@ class BudgetView(BaseModel):
     classify_pending: int
     request_types: dict[str, BudgetRequestType]
     sources: list[BudgetSource]
+
+
+class UsageView(BaseModel):
+    """006 (FR-TOKEN-4, FR-TOKEN-5): token measurement by day, request type, class and source, with the paid-tier decision
+    input. Numbers only: no prompt, reply or page text. `cost` is null unless unit prices are configured."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    from_: date = Field(alias="from")
+    to: date
+    group_by: list[str]
+    days: list[dict]
+    per_call: dict[str, dict]
+    deferrals: dict[str, dict[str, int]]
+    prices: dict
+    cost: dict | None = None
+    cost_note: str
+    paid_tier_input: dict
+    projection: dict | None = None

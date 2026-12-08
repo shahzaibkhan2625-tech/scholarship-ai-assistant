@@ -24,7 +24,7 @@ from app.api.sources import router as sources_router
 from app.api.url_match import router as url_match_router
 from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import settings
-from app.core.llm_gate import LlmError, install_gate
+from app.core.llm_gate import LlmError, install_gate, install_usage_recorder
 from app.core.llm_priority_middleware import LlmPriorityMiddleware
 from app.core.logging import configure_logging
 from app.core.metrics import router as metrics_router
@@ -63,8 +63,10 @@ async def lifespan(_app: FastAPI):
     # 003: the budget gate is installed after the start-up checks; with none installed every provider
     # call is refused (fail closed).
     from app.services.llm_budget import BudgetConfig, DbLlmGate
+    from app.services.llm_usage import install_db_usage_recorder
 
     install_gate(DbLlmGate(BudgetConfig.from_settings(settings)))
+    install_db_usage_recorder()  # 006: tokens are measured beside the gate; observing only
 
     start_scheduler()
     try:
@@ -72,6 +74,7 @@ async def lifespan(_app: FastAPI):
     finally:
         stop_scheduler()
         install_gate(None)
+        install_usage_recorder(None)
 
 
 app = FastAPI(title="Scholarship AI Assistant", lifespan=lifespan)

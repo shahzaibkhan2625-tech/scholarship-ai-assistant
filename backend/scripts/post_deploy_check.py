@@ -40,6 +40,12 @@ REQUIRED = (
 TIMEOUT_SECONDS = 20.0
 THREE_REVISION = "b4e7a91c3d52"  # feature 003's Alembic revision
 FOUR_REVISION = "d7f3a1b8c906"  # feature 004's Alembic revision (it descends from 003's)
+# Feature 006's revisions, one per batch that needs one, in chain order (each descends from the one before). Checks 9
+# and 14 pin an older head, so when the 006 checks run they also accept these; otherwise they would fail for good after
+# the first 006 migration (as 003's check 9 did for 004).
+SIX_REVISIONS = (
+    "c8e2a5f7d140",  # B1: llm_usage
+)
 THREE_TABLES = ("llm_budget_ledger", "llm_budget_state", "source_check_state")
 FOUR_TABLES = ("record_confirmation", "scholarship_merges", "verification_reclassification")
 RUN_POLL_SECONDS = 3.0
@@ -166,6 +172,14 @@ class PsycopgSql:
         with psycopg.connect(url, connect_timeout=15) as conn:
             row = conn.execute("SELECT id FROM scholarships WHERE verification_status = 'LISTED' LIMIT 1").fetchone()
             return str(row[0]) if row else None
+
+    def measured_usage_count(self, url: str) -> int:
+        """Owner, read only: how many `llm_usage` rows carry provider-measured tokens."""
+        import psycopg
+
+        with psycopg.connect(url, connect_timeout=15) as conn:
+            row = conn.execute("SELECT count(*) FROM llm_usage WHERE measured").fetchone()
+            return int(row[0]) if row else 0
 
     def operator_count(self, url: str) -> int:
         import psycopg
@@ -398,13 +412,14 @@ def check_startup_line_manual() -> Result:
 # -- feature 004 (T579, T581) --------------------------------------------------------------------------------------
 
 
-def check_004_migration_head(sql, owner_url: str) -> Result:
+def check_004_migration_head(sql, owner_url: str, accept: tuple[str, ...] = (FOUR_REVISION,)) -> Result:
+    """`accept` is widened to the 006 heads only when the 006 checks run (they descend from 004's revision)."""
     name = "Alembic head is the 004 revision"
     try:
         head = sql.alembic_head(owner_url)
     except Exception as exc:  # noqa: BLE001 - only the class name may be shown
         return _fail(14, name, f"could not read the head: {type(exc).__name__}")
-    if head != FOUR_REVISION:
+    if head not in accept:
         return _fail(14, name, "the database head is not the 004 revision")
     return _ok(14, name)
 
@@ -477,14 +492,53 @@ def check_startup_line_manual_004() -> Result:
     )
 
 
-def run_checks_004(env, client, sql, check_token: str | None) -> list[Result]:
+def run_checks_004(env, client, sql, check_token: str | None, accept_head: tuple[str, ...] = (FOUR_REVISION,)) -> list[Result]:
     return [
-        check_004_migration_head(sql, env["OWNER_DATABASE_URL"]),
+        check_004_migration_head(sql, env["OWNER_DATABASE_URL"], accept_head),
         check_004_tables_usable(sql, env["APP_DATABASE_URL"]),
         check_every_verified_row_was_promoted(sql, env["OWNER_DATABASE_URL"]),
         check_coverage_two_counts(client, check_token or env["OPERATOR_TOKEN"]),
         check_listed_record_reads_listed(client, sql, env["OWNER_DATABASE_URL"], env["OPERATOR_TOKEN"]),
         check_startup_line_manual_004(),
+    ]
+
+
+# -- feature 006 (B1: checks 22 and 23; later batches add 20, 21, 24-29) -------------------------------------------------
+
+
+def check_usage_route(client, check_token: str | None, operator_token: str) -> Result:
+    name = "GET /monitoring/usage: 403 for a non-operator, 200 for the operator"
+    if not check_token:
+        return _fail(22, name, "no check-account token (check 2 failed)")
+    _, failure = _expect(client, "GET", "/monitoring/usage", 22, name, 403, headers=_bearer(check_token))
+    if failure:
+        return _fail(22, name, "check account " + failure.reason)
+    _, failure = _expect(client, "GET", "/monitoring/usage", 22, name, 200, headers=_bearer(operator_token))
+    if failure:
+        return _fail(22, name, "operator " + failure.reason)
+    return _ok(22, name)
+
+
+def check_usage_row_measured(sql, owner_url: str) -> Result:
+    """Owner, read only. MANUAL until a generate call has run: the SDK text on usage metadata is contradictory (research
+    R-3), so the first measured row is the proof that the Developer API returns token counts for our key."""
+    name = "a measured usage row exists after the first generate call"
+    try:
+        count = sql.measured_usage_count(owner_url)
+    except Exception as exc:  # noqa: BLE001 - only the class name may be shown
+        return _fail(23, name, f"could not run the query: {type(exc).__name__}")
+    if count < 1:
+        return Result(
+            23, name, "MANUAL",
+            "no measured row yet: after the first generate call, read GET /monitoring/usage (measured_calls must be 1 or more)",
+        )
+    return _ok(23, name)
+
+
+def run_checks_006(env, client, sql, check_token: str | None) -> list[Result]:
+    return [
+        check_usage_route(client, check_token, env["OPERATOR_TOKEN"]),
+        check_usage_row_measured(sql, env["OWNER_DATABASE_URL"]),
     ]
 
 
@@ -498,8 +552,9 @@ def run_checks_003(env, client, sql, check_token: str | None, sleep=time.sleep, 
     ]
 
 
-def run_checks(env, client, sql, *, with_003: bool = False, with_004: bool = False) -> list[Result]:
-    """010's eight checks; `with_003` appends feature 003's (numbered 9-13), `with_004` then feature 004's (14-19)."""
+def run_checks(env, client, sql, *, with_003: bool = False, with_004: bool = False, with_006: bool = False) -> list[Result]:
+    """010's eight checks; `with_003` appends feature 003's (numbered 9-13), `with_004` then feature 004's (14-19),
+    `with_006` then feature 006's (20-29, added batch by batch)."""
     account, token = check_accounts(client, env["CHECK_ACCOUNT_EMAIL"], env["CHECK_ACCOUNT_PASSWORD"])
     results = [
         check_health(client),
@@ -513,9 +568,13 @@ def run_checks(env, client, sql, *, with_003: bool = False, with_004: bool = Fal
     ]
     if with_003:
         accept = (THREE_REVISION, FOUR_REVISION) if with_004 else (THREE_REVISION,)
+        if with_006:
+            accept += SIX_REVISIONS
         results += run_checks_003(env, client, sql, token, accept_head=accept)
     if with_004:
-        results += run_checks_004(env, client, sql, token)
+        results += run_checks_004(env, client, sql, token, (FOUR_REVISION, *SIX_REVISIONS) if with_006 else (FOUR_REVISION,))
+    if with_006:
+        results += run_checks_006(env, client, sql, token)
     return results
 
 
@@ -528,12 +587,12 @@ def main(argv=None, env=None, client=None, sql=None) -> int:
     if client is None:
         verify = env.get("SITE_VERIFY_TLS", "1") != "0"
         client = httpx.Client(base_url=env["SITE_URL"].rstrip("/"), timeout=TIMEOUT_SECONDS, verify=verify)
-    results = run_checks(env, client, sql or PsycopgSql(), with_003=True, with_004=True)
+    results = run_checks(env, client, sql or PsycopgSql(), with_003=True, with_004=True, with_006=True)
     for result in results:
         detail = f" - {result.reason}" if result.reason else ""
         print(f"{result.status} {result.number}. {result.name}{detail}")
     failed = [r.number for r in results if r.status == "FAIL"]
-    print("RESULT: FAIL (checks " + ", ".join(map(str, failed)) + ")" if failed else "RESULT: no failures (checks 7, 13 and 19 are manual; 18 is manual when no listed record exists)")
+    print("RESULT: FAIL (checks " + ", ".join(map(str, failed)) + ")" if failed else "RESULT: no failures (checks 7, 13 and 19 are manual; 18 is manual when no listed record exists; 23 is manual until a generate call has run)")
     return 1 if failed else 0
 
 

@@ -63,6 +63,20 @@ def day_counts(db: Session, budget_day: date) -> dict[tuple[str, str, str], int]
     return {(r.request_type, r.priority_class, r.event): r.count for r in db.execute(stmt)}
 
 
+def events_by_day(db: Session, from_day: date, to_day: date, event: str) -> list[tuple[date, str, int]]:
+    """(budget day, priority class, count) of one ledger event over `[from_day, to_day]`, summed over request types
+    (006: the deferral counts of the usage view). Read-only; no policy."""
+    stmt = (
+        select(LlmBudgetLedger.budget_day, LlmBudgetLedger.priority_class, func.sum(LlmBudgetLedger.count))
+        .where(
+            LlmBudgetLedger.budget_day >= from_day, LlmBudgetLedger.budget_day <= to_day, LlmBudgetLedger.event == event
+        )
+        .group_by(LlmBudgetLedger.budget_day, LlmBudgetLedger.priority_class)
+        .order_by(LlmBudgetLedger.budget_day, LlmBudgetLedger.priority_class)
+    )
+    return [(day, cls, int(total)) for day, cls, total in db.execute(stmt)]
+
+
 def count_older_than(db: Session, cutoff_day: date) -> int:
     """How many ledger rows `prune_older_than` would delete."""
     stmt = select(func.count()).select_from(LlmBudgetLedger).where(LlmBudgetLedger.budget_day < cutoff_day)

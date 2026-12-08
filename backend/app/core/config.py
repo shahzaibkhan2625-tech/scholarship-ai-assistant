@@ -1,3 +1,4 @@
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -83,6 +84,12 @@ class Settings(BaseSettings):
     llm_unavailable_retry_seconds: int = Field(default=60, ge=1, alias="LLM_UNAVAILABLE_RETRY_SECONDS")
     llm_ledger_retention_days: int = Field(default=90, ge=1, alias="LLM_LEDGER_RETENTION_DAYS")
 
+    # 006 (FR-TOKEN-4, FR-TOKEN-5): optional unit prices for the usage view. Never constants in code: with neither price
+    # set the view reports tokens only and says the cost is not computed. Per million tokens; the currency is a label.
+    llm_price_input_per_mtok: Decimal | None = Field(default=None, ge=0, alias="LLM_PRICE_INPUT_PER_MTOK")
+    llm_price_output_per_mtok: Decimal | None = Field(default=None, ge=0, alias="LLM_PRICE_OUTPUT_PER_MTOK")
+    llm_price_currency: str = Field(default="USD", min_length=1, max_length=8, alias="LLM_PRICE_CURRENCY")
+
     # 004 (plan Technical Context, research R-09, R-12): the official-page confirmation step. Records looked at per
     # tick (the gate's backfill share is the real bound on provider requests), the per-record back-off, the embedding
     # batch size, and the page characters the extractor sees: a longer page is recorded as truncated and cannot
@@ -104,6 +111,10 @@ class Settings(BaseSettings):
     noise_threshold: float = Field(default=0.8, gt=0, le=1, alias="NOISE_THRESHOLD")
     rules_anomaly_low_ratio: float = Field(default=0.5, gt=0, le=1, alias="RULES_ANOMALY_LOW_RATIO")
     rules_anomaly_high_ratio: float = Field(default=2.0, ge=1, alias="RULES_ANOMALY_HIGH_RATIO")
+
+    @property
+    def llm_prices_configured(self) -> bool:
+        return self.llm_price_input_per_mtok is not None and self.llm_price_output_per_mtok is not None
 
     @field_validator("qdrant_url", "qdrant_api_key", "gemini_api_key")
     @classmethod
