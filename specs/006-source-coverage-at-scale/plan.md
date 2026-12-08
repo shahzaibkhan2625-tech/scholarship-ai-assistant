@@ -276,19 +276,19 @@ backend/tests/{fixtures/hec, fixtures/robots, fixtures/directories, fixtures/lan
 | P-2 | One extraction request per record over the page set, quotes grounded per single page | Follows D-6 |
 | P-3 | `CONFIRM_MAX_PAGES = 5` **including** the intro; role order eligibility, apply, funding, documents | Resolves an ambiguity in D-6 (see N-8) |
 | P-4 | Embed tokens unmeasured, chars measured; thinking tokens stored separately | Follows R-3; N-1 |
-| P-5 | `probe` command: one real request on the developer key to prove the AZS cause | **Needs owner OK to spend one request** |
-| P-6 | robots policy (RFC 9309 mapping, stale 7 days, challenge = not fetchable, kill switch) and `BOT_CONTACT_URL` | Follows D-5 A; **contact URL needs the owner** |
-| P-7 | Ordering only; activation by measured headroom; bootstrap `ACTIVATION_BOOTSTRAP_PER_WEEK = 1` | **The number 1 is the plan's safety default; owner may change** |
+| P-5 | `probe` command: one real request on the developer key to prove the AZS cause | **Needs owner OK to spend one request** — **Decision (2026-12-09):** Approved (manager, delegated, 2026-12-09): spend one free-tier generate request on the AZS probe. |
+| P-6 | robots policy (RFC 9309 mapping, stale 7 days, challenge = not fetchable, kill switch) and `BOT_CONTACT_URL` | Follows D-5 A; **contact URL needs the owner** — **Decision (2026-12-09):** `BOT_CONTACT_URL` = https://github.com/shahzaibkhan2625-tech/scholarship-ai-assistant (owner's public repository; the owner may change it later). B4 adds `docs/bot.md` describing the crawler (product token `ScholarshipAIAssistant`, what it fetches, robots.txt obedience, how to ask for exclusion) and the contact URL then points to that file on `main`. |
+| P-7 | Ordering only; activation by measured headroom; bootstrap `ACTIVATION_BOOTSTRAP_PER_WEEK = 1` | **The number 1 is the plan's safety default; owner may change** — **Decision (2026-12-09):** Approved: `ACTIVATION_BOOTSTRAP_PER_WEEK` = 1 until 7 measured budget days exist. |
 | P-8 | Level values and ISO 3166-2 handling as specified; no invented region list | Follows D-2 A |
 | P-9 | Owner CSV is the primary real data path for packs 1–4 | Follows R-4 |
-| P-10 | Reviewer-approved sources start with roles off and `low` reliability | **Owner may prefer reviewers set trust fields; flagged** |
+| P-10 | Reviewer-approved sources start with roles off and `low` reliability | **Owner may prefer reviewers set trust fields; flagged** — **Decision (2026-12-09):** Approved: reviewer-approved sources start pending, roles off, reliability low; only the operator turns them on. Owner context: reviewers may be team partners; final trust stays with the operator. |
 | P-11 | NFKC + zero-width stripping; script-aware tokens; supported languages are those with tables and fixtures | Follows D-4's languages |
 | P-12 | No search channel; contract written | Follows D-8 A |
 | P-13 | `identity` outcomes for match-url | Follows D-12 |
 | P-14 | Expiry in the confirmation step and a daily source-independent sweep | Follows FR-FACT-2 |
 | P-15 | Segment listings only if `content_chars` shows a listing over the cut | Follows D-10 |
 | P-16 | "Fetched OK" definition for coverage | Follows FR-COVERAGE-1 |
-| P-17 | `BOT_CONTACT_URL` required for third-party directory import | Follows R-7 |
+| P-17 | `BOT_CONTACT_URL` required for third-party directory import | Follows R-7 — **Decision (2026-12-09):** `BOT_CONTACT_URL` set as under P-6 (2026-12-09). |
 | P-18 | Off-domain hosts: option A for same-organisation hosts, B otherwise | Follows D-9 |
 
 ## New deviations from the Blueprint, PRD and ADRs found during planning (FR-PROC-2: the manager records them when 006 ships)
@@ -305,7 +305,7 @@ backend/tests/{fixtures/hec, fixtures/robots, fixtures/directories, fixtures/lan
 | **N-8** | Spec D-6: "cap 5 pages per record" | Ambiguous whether the intro counts | Plan: 5 **including** the intro (up to 4 siblings); setting `CONFIRM_MAX_PAGES` |
 | **N-9** | Spec D-4 (and the brief): packs from "official directories" | Of six candidate directories only HEC's list was reachable and readable, and it carries **names without URLs**; two sit behind bot challenges; HRK was in maintenance (R-4) | Real pack content = owner CSVs; the importer is built and tested on fixtures; directory approval stays an owner action |
 | **N-10** | Spec FR-GOV-2 / D-3: reviewer "limited to deciding queue items" | Approval writes trust fields (`reliability_level`, roles, rules) from the request | Reviewer approvals ignore those fields and create a low-trust, roles-off source (P-10) |
-| **N-11** | Spec "Why" and the manager note: the 14 background calls on 12-06 | The code agrees that embeds have no allowance (R-5), but the ledger query has not been run | Owner runs R-5; capacity arithmetic in this plan uses formulas, not the "about 12" shorthand |
+| **N-11** (closed 2026-12-09: the owner's ledger result confirms the explanation, see research R-5) | Spec "Why" and the manager note: the 14 background calls on 12-06 | The code agrees that embeds have no allowance (R-5), but the ledger query has not been run | Owner runs R-5; capacity arithmetic in this plan uses formulas, not the "about 12" shorthand |
 
 ## Records to update when 006 ships (the manager; dated notes, original text kept)
 
@@ -314,7 +314,13 @@ backend/tests/{fixtures/hec, fixtures/robots, fixtures/directories, fixtures/lan
 - **ADRs**: **ADR-0012** dated amendment (D-1); **ADR-0017** dated amendment (page set; decision 2 and 3 wording); **ADR-0014** dated amendment (token rows, per-source budget, new fetch outcomes `robots_blocked`, `robots_unavailable`, `blocked_challenge`); **ADR-0005** dated note only if a search channel is later allowed; **ADR-0010** note that import pre-checks reuse its guard.
 - **Docs**: runbook (new settings, the reviewer command, the import procedure, the 006 deployment record), `docs/blueprint-gap-analysis.md` rows M-08…M-16, M-54, and `docs/full-project-audit.md` row P4-SR-2 (closed by FR-GOV-3).
 
+**Dated note (2026-12-09) — directories (D-4 follow-up):** deferred to batch B6. The owner approves the directory list and supplies the CSVs then; **no import task may run before that approval.**
+
+**Dated note (2026-12-09) — P-6 / N-5:** the contact URL is the owner's public repository for now; `docs/bot.md` (written in B4) is the page the product token's contact points to, once it is on `main`.
+
 ## Open questions for the manager
+
+*(Status 2026-12-09: questions 1 to 4 and 6 are answered by the decisions above and the results in research R-5 / R-5b; question 5 is deferred to B6.)*
 
 1. **P-5**: approve spending **one** free-tier generate request on the developer machine for the AZS probe?
 2. **P-6/P-17/N-5**: the owner supplies the bot contact URL (and a sentence for the product token's page).

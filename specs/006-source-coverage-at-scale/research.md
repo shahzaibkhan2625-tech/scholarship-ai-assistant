@@ -141,6 +141,18 @@ ROLLBACK;
 
 **What the answer will show** (a prediction, not a result): if the explanation holds, on 2026-12-06 the `generate` rows sum to at most 12 background calls and the remainder of the 14 appears as `embed` rows with class `backfill`; the `embed` request type carries no allowance, so it is outside the 12. If `generate` background alone exceeds 12, the explanation is wrong and the ladder needs reading again (this is why the spec says the plan must not trust the "about 12" shorthand before this query is run).
 
+**Result (owner, read-only, 2026-12-09)** — background `allowed` per budget day and request type:
+
+| budget_day | generate | embed |
+|---|---|---|
+| 2026-11-30 | 6 | — |
+| 2026-12-04 | 12 | — |
+| 2026-12-06 | 12 | 2 |
+| 2026-12-07 | 8 | 6 |
+| 2026-12-08 | 6 | 6 |
+
+On 2026-12-06 by class: generate monitoring 10, generate backfill 2, embed backfill 2, embed user_facing 1. **Conclusion: background GENERATE never exceeded 12; the calls above 12 on 2026-12-06 are EMBED, which has no allowance. The explanation holds; N-11 is closed.** (The owner's earlier "backfill 4" counted the 2 generate and 2 embed backfill calls together.)
+
 ### R-5b. Read-only query for the expiry hypothesis (E1/E2)
 
 ```sql
@@ -158,6 +170,10 @@ ROLLBACK;
 E1 is supported if `deadline` is set (past), `lifecycle_status` is not `expired`, and the source's `last_checked_at` is earlier than `confirmed_at`. E2 is supported if `deadline` is NULL. *(Column and table names used here were read from the models; `scholarship_sources` is the provenance link table named in the model. The query is a proposal: check the names against `\d` before running.)*
 
 ---
+
+**Result (owner, read-only, 2026-12-09)** — the AZS-type record (deadline 2026-03-20, state `not_qualified`, last attempt 2026-12-07 09:19 UTC) is now lifecycle `EXPIRED` / verification `LISTED`: it was expired **later by the monitoring deadline sweep, not by the confirmation step**. Hypothesis **E1 is supported** (expiry waits for the source's next check); E2 (no stored deadline) is not. The plan's P-14 (expire inside the confirmation step, plus a daily source-independent sweep) **stays, as a timeliness fix, not a missing-behaviour fix.**
+
+Also recorded: the **first production record became `VERIFIED` on 2026-12-08 09:19 UTC** (deadline 2026-12-14; its own page carried both facts), so the one-page rule works where one page carries both facts.
 
 ## R-6. Reviewer role: a design that lets a per-country scope be added later (decision D-3, owner 2026-12-09)
 
