@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain — **3 remain on purpose** (D-3 reviewer role, D-4 first directories/packs, D-8 search channel). The brief orders every open choice to be listed with options and a recommendation in the final section, not asked one by one.
+- [x] No [NEEDS CLARIFICATION] markers remain — D-3, D-4 and D-8 were decided on 2026-12-09 (see spec section "Decisions (taken 2026-12-09)")
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -39,4 +39,4 @@
 
 - One unexplained figure is flagged for the plan: 14 background calls on 2026-12-06 against a background share of 12.
 - The HEC sibling-page reachability by anchor is an assumption to verify with one read-only fetch in the plan.
-- The unchecked item is intentional; resolving D-3, D-4 and D-8 (or accepting the recommendations) clears it before `/sp.plan`.
+- All items are checked. D-4 pack order and D-8 are manager assumptions the owner may change before tasks.

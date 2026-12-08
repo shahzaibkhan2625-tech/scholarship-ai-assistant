@@ -2,7 +2,7 @@
 
 **Feature Branch**: `006-source-coverage-at-scale`
 **Created**: 2026-12-08
-**Status**: Draft (spec only; plan.md and tasks.md are not yet written). Production facts below were read by the owner, read-only, on 2026-12-08 and are the only production numbers used. Code facts were read from `main` at `5f6b5da` on 2026-12-08. Anything not verified is marked "assumption" or "[NEEDS CLARIFICATION]".
+**Status**: Draft - decisions taken 2026-12-09; plan in progress (tasks.md not yet written). Production facts below were read by the owner, read-only, on 2026-12-08 and are the only production numbers used. Code facts were read from `main` at `5f6b5da` on 2026-12-08. Anything not verified is marked "assumption".
 **Input**: User description: "Feature 006 source-coverage-at-scale: coverage of national, regional/state and university scholarship sources in any country, built and run on the free LLM tier. Scope is the two 006 rows of Blueprint §22 (v1.7 roadmap and the 2026-10-27 amended table), PRD FR-DISC-9, plus the items 004 handed over (multi-page official records, the AZS-type extraction miss, off-domain detail links, EACEA fetch failures, the robots.txt review of DAAD, Stipendium Hungaricum and KAUST, the homepage URL collision) and per-call token measurement as the input to the paid-tier decision taken after 006."
 
 ---
@@ -528,33 +528,37 @@ Names marked "plan" are fixed by the plan and approved before tasks are written.
 
 ---
 
-## Decisions needed from the owner before /sp.plan
+## Decisions (taken 2026-12-09)
 
-(D-1 is the dated deviation recorded above; the open choices start at D-2.) Each decision lists options and a recommendation. Items marked [NEEDS CLARIFICATION] are the three the spec cannot default safely.
+(D-1 is the dated deviation recorded above; the open choices start at D-2.) Each decision lists options and a recommendation.
 
 **D-2 Region model.** Controlled values for `region` and the `EU` entry.
 - A: ISO 3166-2 subdivision codes for regions/states; supranational bodies as a separate level "supranational" with member lists kept out of 006.
 - B: free text with a controlled spelling list per country.
 - C: only country and institution; no region level in 006.
 - **Recommend A**: codes are the only way to avoid the free-text problem already seen; the `supranational` level answers the `EU` entry honestly.
+- **Decision:** A (ISO 3166-2 codes; level "supranational" for EU-type bodies; member lists out of 006). Manager, delegated.
 
-**D-3 Roles.** [NEEDS CLARIFICATION] Will a second human review sources in 006?
+**D-3 Roles.** Will a second human review sources in 006?
 - A: keep one operator (the owner); build the queue, the audit and the cross-check; no new role.
 - B: add a `reviewer` role limited to deciding queue items, granted only by a server command and audited; operator keeps everything else.
 - C: reviewer plus per-country scopes.
 - **Recommend B** if any second person is expected within a year (cheap to build now, hard to bolt on later); otherwise A. C is not justified by any stated need.
+- **Decision:** B (owner, 2026-12-09): add a `reviewer` role limited to deciding queue items, granted and revoked only by a server command and audited; the operator keeps everything else; any number of people may hold the role. Owner context: the product is intended for market use with many reviewers later, and the owner explicitly wants COUNTRY-WISE reviewers (option C: a reviewer limited to chosen countries) to be possible later. Therefore the role model MUST be designed now so that per-country scopes can be added later without a schema rewrite or a change to existing audit rows (e.g. a role-assignment record that can carry an optional scope); option C itself is NOT built in 006.
 
-**D-4 Bulk import governance.** [NEEDS CLARIFICATION] Which official directories and which country packs go first, and how packs are reviewed.
+**D-4 Bulk import governance.** Which official directories and which country packs go first, and how packs are reviewed.
 - Directories: the owner names them (no list is invented here).
 - Review: (A) every entry individually; (B) pack-level approval with per-entry exceptions, individual audit rows (recommended); (C) auto-approve entries passing all pre-checks (**rejected**: breaks A10 and FR-DISC-5).
 - Directory parsing: deterministic only (recommended), with an operator-supplied CSV for directories that cannot be parsed; no LLM-based parsing.
 - Caps: import cap per run and queue priority order (recommend: country in the owner's pack order, then institutions with an existing listing page, then the rest); numbers fixed in the plan from measured review time.
+- **Decision:** Review B (pack-level approval with per-entry exceptions, individual audit rows); deterministic parsing only, plus an operator-supplied CSV for directories that cannot be parsed; no LLM parsing. Country pack order (manager assumption, owner did not answer; owner may change it before tasks): 1 Pakistan (HEC and Pakistani universities), 2 Germany + EU (Erasmus Mundus), 3 Hungary + Italy, 4 Gulf (Saudi Arabia). The plan's research proposes the official directories for these countries with their URLs and terms status; the owner approves the directory list before any import task runs. Caps and priority numbers are fixed in the plan.
 
 **D-5 Unreachable robots.txt.**
 - A: fail closed for candidates and new sources (not fetched until it is read); for already-active sources use the last good verdict for a bounded time, then pause the source and record it.
 - B: fail open with a log.
 - C: fail closed everywhere.
 - **Recommend A**: never fetch a new source blindly; do not break a live source over one transient failure.
+- **Decision:** A. Manager, delegated.
 
 **D-6 Page set size, call shape, partial sets, PDFs.**
 - Cap per record: 3, 5 or 8 pages. **Recommend 5** (introduction, eligibility, how to apply, related documents, one spare), configurable.
@@ -562,28 +566,36 @@ Names marked "plan" are fixed by the plan and approved before tasks are written.
 - Partial set (budget runs out or a page fails): promote only if both deadline and eligibility are already grounded from pages fetched in full; otherwise stay `listed`. **Recommend this.**
 - PDFs on "Related Documents": **recommend out of 006**; record that a document link exists.
 - Any truncated page blocks promotion (**recommend keep**: the ADR-0017 rule is unchanged).
+- **Decision:** cap 5 pages per record (configurable); one extraction call per record when the set fits the model input limit, with page markers and quotes re-found per named page; partial-set rule as recommended; PDFs out of 006 (record that a document link exists); any truncated page blocks promotion. Manager, delegated.
 
 **D-7 Priority order for the 12 background calls a day.**
 - Recommended order: (1) monitoring of already-live sources that are due; (2) confirmation of records whose stated deadline is nearest in the future and not yet expired; (3) confirmation of other records, oldest attempt first; (4) first listing extraction of newly activated sources, in the owner's pack order; (5) candidate validation. Activation limit from trailing-window spare capacity.
 - Alternative: new-source onboarding before confirmation (faster coverage, slower trust). **Not recommended** while `verified` is 0.
 - Also decide: **enable the shipped deterministic extraction rules for HEC** (disabled since 003, needs the owner-approved parity check). **Recommend yes, after the parity check**: it is the largest single saving of free-tier calls; if declined, expect fewer sources activated per week.
+- **Decision:** the recommended order (1)-(5) and the activation limit from trailing-window spare capacity. Enable the shipped deterministic HEC extraction rules ONLY after the 003 parity check passes and the manager reviews its result. Manager, delegated.
 
-**D-8 Search channel and query dimensions.** [NEEDS CLARIFICATION] Is an approved search tool allowed to nominate candidates?
+**D-8 Search channel and query dimensions.** Is an approved search tool allowed to nominate candidates?
 - A: no search channel; query dimensions only over registry and stored records; ADR-0005 stands.
 - B: search allowed as a **candidate signal only** (never a record, never a fact), capped, audited; amend ADR-0005; provider chosen by the owner (§47 ⚠️ 6-9 unresolved).
 - C: search as an input to extraction. **Rejected**: contradicts FR-DISC-2 and A10.
 - **Recommend A for 006, with the contract of B written down** so it can be added when the owner chooses a provider; the priority is P3 and nothing depends on it. Also decide whether 006 applies the 004 country table when selecting sources by country ("Germany" matched no source before); **recommend yes** (ISO normalisation only; alias matching of user text stays in 005).
+- **Decision:** A for 006 (no search channel; ADR-0005 stands), with the contract of option B written in the plan so it can be added when the owner chooses a provider. Apply the 004 country table (ISO normalisation only) when selecting sources by country; alias matching of user text stays in 005. (Manager assumption; the owner did not answer.)
 
 **D-9 Off-domain detail links (OQ-8).**
 - A: operator-approved `additional official hosts` (host plus path prefixes) per source, shown in the registry and audited; a link is accepted only if it matches (**recommended**).
 - B: require each such host to be its own approved registry source first.
 - C: keep them `listed` forever.
 - **Recommend A for sources the owner trusts (EACEA's programme hosts), B where the host is a different organisation**; both keep the model out of link choice.
+- **Decision:** A for hosts of the same organisation (e.g. EACEA programme hosts), B where the host is a different organisation. Manager, delegated.
 
 **D-10 Long listings (OQ-6).** Process the listing in deterministic segments within the budget (**recommended**, costs more calls per long page and must be throttled under D-7), record the cut as a coverage gap and keep the cut (cheapest), or raise the limit (rejected: the input limit is the grounding limit).
+- **Decision:** deterministic segments within the budget, throttled under D-7. Manager, delegated.
 
 **D-11 Per-source budget defaults and token prices.** The default is "no per-source budget" (existing behaviour). Recommend the plan proposes values from 7 days of measured token and call data, not guesses; the owner sets unit prices in configuration when the paid-tier decision approaches.
+- **Decision:** as recommended (no per-source budget by default; values proposed from 7 days of measured data). Manager, delegated.
 
 **D-12 Homepage collision scope.** Recommend 006 owns it (FR-URLID) as P2 before bulk import, because it concerns record identity and will get worse with scale; 005 only consumes the fixed behaviour. The alternative (leave to 005) leaves a known wrong-record path open during expansion.
+- **Decision:** 006 owns it (FR-URLID, P2, before bulk import). Manager, delegated.
 
 **D-13 Order of work inside 006.** Recommend: P1 (pages, AZS, tokens) first; then throttling and URL identity; then jurisdiction, robots enforcement and honest coverage; then roles/queue/cross-check; then bulk import; then languages (before any non-English source); then query dimensions and the follow-ups. The paid-tier decision is the owner's after at least seven budget days of measured data from the deploy of User Story 3.
+- **Decision:** the recommended order. Manager, delegated.
