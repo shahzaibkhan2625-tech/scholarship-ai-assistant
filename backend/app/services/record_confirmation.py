@@ -286,15 +286,17 @@ def _not_qualified_reason(promotion_reason: str, scan: DeadlineScan, rows) -> st
 
 
 def _sibling_conflict(grounded, scan: DeadlineScan, source, now):
-    """The conflict between the extracted deadline and the other dates the pages state, through the UNCHANGED policy: all
-    come from the same official source at the same time, so it cannot pick one. Returns it with each value's evidence."""
-    stated = [(grounded.deadline, grounded.deadline_evidence_url, grounded.deadline_snippet)]
-    stated += [(c.deadline, c.url, c.quote) for c in scan.conflicts]
+    """The conflict between the extracted answer (a date, or "rolling" / no deadline) and the dates the pages state,
+    through the UNCHANGED policy: all come from the same official source at the same time, so it cannot pick one.
+    Returns it with each value's evidence."""
+    answer = grounded.deadline.isoformat() if grounded.deadline is not None else grounded.deadline_kind
+    stated = [(answer, grounded.deadline_evidence_url, grounded.deadline_snippet)]
+    stated += [(c.deadline.isoformat(), c.url, c.quote) for c in scan.conflicts]
     resolution = resolve_conflict(
-        [SourceValue(source_id=str(source.id), value=d.isoformat(), is_official=True, retrieved_at=now, reliability="high")
-         for d, _, _ in stated]
+        [SourceValue(source_id=str(source.id), value=value, is_official=True, retrieved_at=now, reliability="high")
+         for value, _, _ in stated]
     )
-    evidence = {d.isoformat(): {"evidence_url": url, "evidence_snippet": quote} for d, url, quote in stated}
+    evidence = {value: {"evidence_url": url, "evidence_snippet": quote} for value, url, quote in stated}
     return resolution, evidence
 
 
@@ -335,7 +337,7 @@ def _extract(db, record, source, pages: _PageSet, now, extract, extract_pages, i
 
     grounded = ground_facts_for_set(included, extracted)
     scan = DeadlineScan()
-    if len(pages.fetched) > 1 and grounded.deadline_kind == "date" and grounded.deadline is not None:
+    if len(pages.fetched) > 1 and grounded.deadline_kind is not None:  # a single page behaves as in 004
         scan = scan_sibling_deadlines([f.page for f in pages.fetched], grounded.deadline, today=now.date())
     if scan.conflicts:
         resolution, conflict_evidence = _sibling_conflict(grounded, scan, source, now)

@@ -1,6 +1,6 @@
 """004 T494 (FR-VERIFY-2, data-model.md): static checks of the new enum value, tables and columns (no DB connection)."""
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Integer, SmallInteger, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 
 from app.data.repositories.db import Base
@@ -62,6 +62,10 @@ def test_record_confirmation_table():
         "confirmed_at": (DateTime, None, True),
         "created_at": (DateTime, None, False),
         "updated_at": (DateTime, None, False),
+        # 006 B2 (data-model.md): the page set of the last run
+        "page_set_fingerprint": (String, 64, True),
+        "pages_fetched": (SmallInteger, None, True),
+        "pages_skipped": (SmallInteger, None, True),
     }
     for name, (kind, length, nullable) in expected.items():
         column = t.c[name]

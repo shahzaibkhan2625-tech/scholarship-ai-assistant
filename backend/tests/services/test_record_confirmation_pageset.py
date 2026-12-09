@@ -400,3 +400,76 @@ def test_a_single_page_with_two_deadline_sentences_is_not_scanned(session, monke
     [record] = world.records
     _drain(world)
     assert world.refresh(record).verification_status == VerificationStatus.VERIFIED  # as in 004: no sibling, no scan
+
+
+# -- P-19 (2026-12-10 addition): "rolling" or "no deadline" against a page that states a deadline date ----------------------
+
+ROLLING = "Applications are accepted all year round."
+NO_DEADLINE = "There is no deadline for this award."
+STATED_DATE = "The deadline is 15 January 2027."
+
+
+def _non_date_reply(world, record, kind, quote):
+    reply = world.standard_reply(record)
+    reply.update(deadline=None, deadline_kind=kind, deadline_evidence=quote)
+    world.reply_overrides[record.name] = json.dumps(reply)
+
+
+@pytest.mark.parametrize("kind, quote", [("rolling", ROLLING), ("not_applicable", NO_DEADLINE)])
+def test_a_non_date_answer_with_a_sibling_deadline_date_is_not_promoted(session, monkeypatch, kind, quote):
+    world = PageSetWorld(session, monkeypatch, intro_body=f"<p>{quote}</p>", siblings={
+        ELIGIBILITY_FILE: ("Eligibility Criteria", "<p>Eligibility: applicants need a minimum GPA of 3.5.</p>"),
+        APPLY_FILE: ("How To Apply", f"<p>{STATED_DATE}</p>"),
+    })
+    [record] = world.records
+    _non_date_reply(world, record, kind, quote)
+
+    result = _drain(world)
+
+    r = world.refresh(record)
+    assert result.promoted == 0 and r.verification_status == VerificationStatus.CONFLICTING and r.deadline is None
+    field = _field(world, record, "deadline")
+    assert field.value_status == "conflicting"
+    kept = {v["value"]: (v["evidence_url"], v["evidence_snippet"]) for v in field.value}
+    assert set(kept) == {kind, "2027-01-15"}
+    assert kept[kind][0] == world.page_url(record) and kept[kind][1].endswith(quote)
+    assert kept["2027-01-15"][0] == world.sibling_url(record, APPLY_FILE)
+    assert kept["2027-01-15"][1].endswith(STATED_DATE)
+    assert _field(world, record, "deadline_state") is None  # the disputed state is not stored as a fact
+    assert scholarship_repo.deadline_state(session, r) == "unknown"
+    assert _row(world, record).last_reason == "sibling_deadline_conflict"
+    assert rc.status_report(session)["sibling_deadline_conflict"] == 1
+
+
+def test_a_non_date_answer_is_blocked_by_a_past_date_too(session, monkeypatch):
+    # there is no extracted date to measure nine months from, so nothing is set apart as an old cycle
+    world = PageSetWorld(session, monkeypatch, intro_body=f"<p>{ROLLING}</p>", siblings={
+        APPLY_FILE: ("How To Apply", "<p>The deadline was 10 January 2025.</p>"),
+        ELIGIBILITY_FILE: ("Eligibility Criteria", "<p>Eligibility: applicants need a minimum GPA of 3.5.</p>"),
+    })
+    [record] = world.records
+    _non_date_reply(world, record, "rolling", ROLLING)
+    _drain(world)
+    assert world.refresh(record).verification_status == VerificationStatus.CONFLICTING
+
+
+def test_a_rolling_answer_with_no_sibling_date_is_promoted_as_before(session, monkeypatch):
+    world = PageSetWorld(session, monkeypatch, intro_body=f"<p>{ROLLING}</p>")
+    del world.siblings[APPLY_FILE]
+    world.rebuild_pages()
+    [record] = world.records
+    _non_date_reply(world, record, "rolling", ROLLING)
+    _drain(world)
+    r = world.refresh(record)
+    assert r.verification_status == VerificationStatus.VERIFIED
+    assert scholarship_repo.deadline_state(session, r) == "rolling"
+
+
+def test_a_single_page_rolling_record_with_a_deadline_sentence_is_unchanged(session, monkeypatch):
+    world = World(session, monkeypatch, page_extra=f"<p>{ROLLING}</p>")  # the page also says it closes on 15 January 2027
+    [record] = world.records
+    _non_date_reply(world, record, "rolling", ROLLING)
+    _drain(world)
+    r = world.refresh(record)
+    assert r.verification_status == VerificationStatus.VERIFIED
+    assert scholarship_repo.deadline_state(session, r) == "rolling"

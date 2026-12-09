@@ -378,12 +378,14 @@ def _months_before(day: date, months: int) -> date:
     return date(year, month + 1, min(day.day, calendar.monthrange(year, month + 1)[1]))
 
 
-def scan_sibling_deadlines(pages: Sequence[SetPage], model_deadline: date, *, today: date) -> DeadlineScan:
+def scan_sibling_deadlines(pages: Sequence[SetPage], model_deadline: date | None, *, today: date) -> DeadlineScan:
     """The dates that deadline sentences of the pages state and that differ from the extracted, grounded deadline (plan
     P-19). A date already past AND at least nine months before it belongs to an old cycle and is set apart; every other
-    different date is a conflict. This only ever vetoes: nothing here picks or replaces a deadline."""
+    different date is a conflict. `model_deadline` None means the grounded answer is not a date ("rolling", no
+    deadline): then every stated date is a conflict, as there is nothing to measure an old cycle from. This only ever
+    vetoes: nothing here picks or replaces a deadline."""
     phrases = [re.compile(rf"\b{re.escape(p)}") for p in DEADLINE_PHRASES["en"]]
-    threshold = _months_before(model_deadline, _OLD_CYCLE_MONTHS)
+    threshold = None if model_deadline is None else _months_before(model_deadline, _OLD_CYCLE_MONTHS)
     found: dict[date, ScannedDeadline] = {}
     for page in pages:
         for sentence in _sentences(page.text):
@@ -393,5 +395,5 @@ def scan_sibling_deadlines(pages: Sequence[SetPage], model_deadline: date, *, to
             for stated in parse_dates(sentence):
                 if stated != model_deadline:
                     found.setdefault(stated, ScannedDeadline(stated, page.url, _quote_showing(sentence, stated)))
-    old = [d for d in found.values() if d.deadline < today and d.deadline <= threshold]
+    old = [d for d in found.values() if threshold is not None and d.deadline < today and d.deadline <= threshold]
     return DeadlineScan(conflicts=[d for d in found.values() if d not in old], old_cycle=old)

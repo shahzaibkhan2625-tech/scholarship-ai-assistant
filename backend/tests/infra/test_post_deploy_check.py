@@ -151,6 +151,11 @@ class FakeSql:
         self.urls.append(url)
         return 0  # no generate call has run yet: check 23 is manual
 
+    # 006 check 28
+    def record_with_page_set_id(self, url):
+        self.urls.append(url)
+        return None  # no confirmation run has stored a page set yet: check 28 is manual
+
 
 @pytest.fixture
 def pdc():
@@ -260,9 +265,10 @@ def test_main_exits_zero_when_nothing_failed_and_prints_one_line_per_check(pdc, 
     out = capsys.readouterr().out
     assert code == 0
     lines = [line for line in out.splitlines() if line.startswith(("PASS", "FAIL", "MANUAL"))]
-    assert len(lines) == 21  # 010's eight checks, 003's five, 004's six and 006 B1's two (22, 23; 20-21 and 24-29 come later)
+    assert len(lines) == 22  # 010's eight, 003's five, 004's six, 006's 22, 23 and 28 (the other 006 numbers come later)
     numbers = [int(line.split(".")[0].split()[-1]) for line in lines]
-    assert numbers == list(range(1, 20)) + [22, 23]  # 004 (T588): checks 14-19 after 003's thirteen; 006 B1 adds 22 and 23
+    assert numbers == list(range(1, 20)) + [22, 23, 28]  # 004 (T588): checks 14-19; 006 B1 adds 22 and 23, B2 adds 28
+    assert next(line for line in lines if " 28." in line).startswith("MANUAL")
     assert next(line for line in lines if " 22." in line).startswith("PASS") and next(line for line in lines if " 23." in line).startswith("MANUAL")
     assert next(line for line in lines if " 18." in line).startswith("MANUAL")  # no listed record in the fake database
     assert next(line for line in lines if " 14." in line).startswith("PASS") and next(line for line in lines if " 19." in line).startswith("MANUAL")

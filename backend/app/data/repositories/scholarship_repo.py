@@ -453,10 +453,7 @@ def store_confirmed_facts(
         record_page_repo.replace_set(db, scholarship_id, pages)
         _store_old_cycle(db, scholarship_id, old_cycle or [], source_id, now)
 
-    if (
-        grounded.deadline_kind == "date" and grounded.deadline is not None
-        and deadline_resolution is not None and deadline_resolution.value_status == "conflicting"
-    ):
+    if grounded.deadline_kind is not None and deadline_resolution is not None and deadline_resolution.value_status == "conflicting":
         # 004 FR-VERIFY-10: the stored official value and this one are equal in rank: the policy would not pick a side. Both are
         # kept, the stored date stays, and the record is `conflicting` (so it is not promoted).
         field = _field(db, scholarship_id, "deadline")
@@ -470,6 +467,10 @@ def store_confirmed_facts(
         field.value_status, field.confidence, field.source_id, field.evidence_snippet = "conflicting", "inferred", source_id, None
         field.evidence_url = None
         scholarship.verification_status = VerificationStatus.CONFLICTING
+        if grounded.deadline_kind in _NON_DATE_DEADLINE_STATES:
+            stale = _field(db, scholarship_id, "deadline_state")
+            if stale is not None:
+                db.delete(stale)  # 006 P-19: "rolling" is the disputed value, not a fact of the record
     elif grounded.deadline_kind == "date" and grounded.deadline is not None:
         scholarship.deadline = grounded.deadline
         _upsert_field(

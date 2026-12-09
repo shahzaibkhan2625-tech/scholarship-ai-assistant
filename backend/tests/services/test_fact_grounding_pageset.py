@@ -223,3 +223,8 @@ def test_the_kept_quote_always_shows_the_date_even_after_a_long_unpunctuated_pre
     [conflict] = _scan(INTRO, f"{menu}The deadline is 28 February 2027.").conflicts
     assert "The deadline is 28 February 2027." in conflict.quote and len(conflict.quote) <= 300
     assert conflict.quote.removesuffix("...") in f"{menu}The deadline is 28 February 2027."  # verbatim
+
+
+def test_without_an_extracted_date_every_stated_deadline_date_is_a_conflict():
+    scan = _scan("Applications are accepted all year.", "The deadline is 1 March 2027. The last date was 1 March 2020.", model=None)
+    assert [c.deadline for c in scan.conflicts] == [date(2027, 3, 1), date(2020, 3, 1)] and scan.old_cycle == []
