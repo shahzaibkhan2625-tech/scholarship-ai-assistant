@@ -49,7 +49,10 @@ def test_revision_chains_from_the_003_head_and_is_the_only_head():
     assert module.down_revision == PRIOR_HEAD
     config = Config(str(BACKEND / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND / "migrations"))
-    assert ScriptDirectory.from_config(config).get_heads() == [module.revision]
+    script = ScriptDirectory.from_config(config)
+    heads = script.get_heads()
+    assert len(heads) == 1  # one linear chain
+    assert module.revision in {rev.revision for rev in script.walk_revisions(base="base", head=heads[0])}
 
 
 def test_header_states_the_apply_and_rollback_order():

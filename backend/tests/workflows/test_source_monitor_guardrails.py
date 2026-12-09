@@ -17,7 +17,9 @@ FORBIDDEN_PREFIXES = ("app.agents", "app.core.llm", "langchain", "google.genai",
 # interface module holds enums, a context variable and exceptions only (no provider access, AST-checked in
 # tests/core/test_llm_gate.py), so it is the one `app.core.llm*` module the monitor may import. The provider
 # wrapper `app.core.llm` itself, agents, langchain and genai stay forbidden.
-ALLOWED_INTERFACE_MODULES = ("app.core.llm_gate",)
+# 2026-12-10, 006 B1: llm_usage holds dataclasses, a context variable and pure reading functions;
+# it imports only the standard library and app.core.llm_gate (no provider, no database).
+ALLOWED_INTERFACE_MODULES = ("app.core.llm_gate", "app.core.llm_usage")
 
 
 def forbidden_imports(source: str) -> list[str]:
