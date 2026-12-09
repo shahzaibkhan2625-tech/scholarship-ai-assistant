@@ -28,5 +28,7 @@ class FundingDetails(Base):
     confidence: Mapped[str] = mapped_column(String, nullable=False)
     # 004 FR-VERIFY-9: the grounded verbatim quote (at most 300 characters).
     evidence_snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 006 FR-PAGES-4: the page of the record's page set in which the quote was re-found (NULL for facts stored before 006).
+    evidence_url: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     scholarship: Mapped["Scholarship"] = relationship(back_populates="funding_details")  # noqa: F821

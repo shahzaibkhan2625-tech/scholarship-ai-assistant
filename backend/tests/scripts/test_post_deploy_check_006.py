@@ -1,7 +1,7 @@
 """006 post-deploy checks (SC-020), numbered 20 to 29 after 004's 19. Extended by every batch with its own checks.
 
 B1 adds 22 (`GET /monitoring/usage` is operator only) and 23 (a measured usage row exists after the first generate call;
-MANUAL until one has). Driven against a fake HTTP site (`httpx.MockTransport`) and fake SQL callables: no network, no
+MANUAL until one has). B2 adds 28 (a record's page set is readable; MANUAL until a confirmation run has happened). Driven against a fake HTTP site (`httpx.MockTransport`) and fake SQL callables: no network, no
 database. Behind the `with_006` flag; 003's and 004's numbering is untouched, and the older head checks (9 and 14) also
 accept the 006 heads, as 004 did for 003's check 9 (otherwise they would fail forever after the first 006 migration)."""
 
@@ -34,6 +34,8 @@ class FakeSite:
         self.usage_for_check_account = 403
         self.usage_for_operator = 200
         self.seen: list[tuple[str, str, str]] = []
+        self.record_status = 200
+        self.official_pages = [{"url": "https://x.example.test/p", "role": "intro", "fetched_at": None, "outcome": "fetched"}]
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         auth = request.headers.get("authorization", "")
@@ -42,13 +44,22 @@ class FakeSite:
             if OPERATOR_TOKEN in auth:
                 return httpx.Response(self.usage_for_operator, json={})
             return httpx.Response(self.usage_for_check_account, json={"detail": "Operator access required"})
+        if request.url.path == "/scholarships/record-with-pages":
+            return httpx.Response(self.record_status, json={"official_pages": self.official_pages})
         return httpx.Response(404)
 
 
 class FakeSql:
-    def __init__(self, measured=3):
+    def __init__(self, measured=3, with_pages="record-with-pages"):
         self.measured = measured
+        self.with_pages = with_pages
         self.urls: list[tuple[str, str]] = []
+
+    def record_with_page_set_id(self, url):
+        self.urls.append(("page_set", url))
+        if isinstance(self.with_pages, Exception):
+            raise self.with_pages
+        return self.with_pages
 
     def measured_usage_count(self, url):
         self.urls.append(("measured", url))
@@ -116,6 +127,44 @@ def test_output_of_the_new_checks_leaks_no_secret(pdc):
     text = " ".join(f"{r.name} {r.reason}" for r in results.values())
     for secret in (APP_URL, OWNER_URL, "app-pw-xyz", "owner-pw-xyz", "app-host", "owner-host", OPERATOR_TOKEN, CHECK_TOKEN, "site.example.test"):
         assert secret not in text, secret
+
+
+# -- B2: check 28 ---------------------------------------------------------------------------------------------------
+
+
+def test_check_28_passes_when_a_records_page_set_is_readable(pdc):
+    results, site, sql = run(pdc)
+    assert results[28].status == "PASS"
+    assert ("page_set", OWNER_URL) in sql.urls  # read with the owner URL
+    assert [(m, h) for m, p, h in site.seen if p.startswith("/scholarships/")] == [("GET", f"Bearer {OPERATOR_TOKEN}")]
+
+
+def test_check_28_is_manual_until_a_confirmation_run_has_stored_a_page_set(pdc):
+    results, site, _ = run(pdc, sql=FakeSql(with_pages=None))
+    assert results[28].status == "MANUAL" and "confirmation" in results[28].reason
+    assert not [p for _, p, _ in site.seen if p.startswith("/scholarships/")]
+
+
+@pytest.mark.parametrize("status, pages", [(200, []), (500, None), (404, None)])
+def test_check_28_fails_when_the_record_shows_no_page(pdc, status, pages):
+    site = FakeSite()
+    site.record_status, site.official_pages = status, pages
+    assert run(pdc, site=site)[0][28].status == "FAIL"
+
+
+def test_check_28_fails_by_class_name_only_when_the_query_fails(pdc):
+    results = run(pdc, sql=FakeSql(with_pages=ConnectionError(f"could not connect to {OWNER_URL}")))[0]
+    assert results[28].status == "FAIL" and "ConnectionError" in results[28].reason
+    assert "owner-pw-xyz" not in results[28].reason
+
+
+def test_check_28_only_reads(pdc):
+    _, site, _ = run(pdc)
+    assert {m for m, _, _ in site.seen} == {"GET"}
+
+
+def test_the_b2_revision_is_listed_after_b1(pdc):
+    assert pdc.SIX_REVISIONS[:2] == ("c8e2a5f7d140", "a4f19c6b2e87")
 
 
 # -- the older head checks accept the 006 heads --------------------------------------------------------------------------

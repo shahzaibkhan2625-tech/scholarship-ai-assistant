@@ -9,11 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
-from app.data.repositories import scholarship_repo
+from app.data.repositories import record_page_repo, scholarship_repo
 from app.data.repositories.db import get_db
 from app.models.record_confirmation import RecordConfirmation
 from app.models.user import User
-from app.schemas.scholarship import ScholarshipLifecycleView
+from app.schemas.scholarship import OfficialPage, ScholarshipLifecycleView
 
 router = APIRouter()
 
@@ -40,6 +40,7 @@ def get_scholarship(
             "official_page_url": confirmation.official_page_url if confirmation is not None else None,
             "confirmed_at": confirmation.confirmed_at if confirmation is not None else None,
             "evidence": scholarship_repo.evidence_entries(db, scholarship),
+            "official_pages": [OfficialPage.model_validate(p) for p in record_page_repo.list_for(db, scholarship.id)],
             **scholarship_repo.country_view(db, scholarship),
         }
     )

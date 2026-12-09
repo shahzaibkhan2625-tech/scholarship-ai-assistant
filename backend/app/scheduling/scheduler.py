@@ -10,10 +10,14 @@ structured "monitoring tick" line and then drains the pending-classification que
 
 T230: a second job prunes `source_fetch_log` daily (03:00 UTC, same guards). It is
 coupled to the monitoring switch: no scheduler, no retention (no extra setting).
+
+006: a third job, `deadline_sweep`, runs daily at `DEADLINE_SWEEP_HOUR_UTC` and expires every record whose stored
+deadline has passed, whatever its source: no fetch and no model. Same switch.
 """
 
 import logging
 import threading
+from datetime import datetime, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -23,10 +27,11 @@ from app.models.monitoring import MonitoringTrigger
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["JOB_ID", "RETENTION_JOB_ID", "build_scheduler", "start_scheduler", "stop_scheduler"]
+__all__ = ["DEADLINE_SWEEP_JOB_ID", "JOB_ID", "RETENTION_JOB_ID", "build_scheduler", "start_scheduler", "stop_scheduler"]
 
 JOB_ID = "source_monitor"
 RETENTION_JOB_ID = "fetch_log_retention"
+DEADLINE_SWEEP_JOB_ID = "deadline_sweep"
 
 _scheduler: BackgroundScheduler | None = None
 _lock = threading.Lock()
@@ -124,6 +129,26 @@ def _run_scheduled_retention() -> None:
             safe_rollback(session)
 
 
+def _utcnow() -> datetime:
+    """The sweep's clock: a test seam."""
+    return datetime.now(timezone.utc)
+
+
+def _run_deadline_sweep() -> None:
+    """006 FR-FACT-2: expire every record whose stored deadline has passed. It reads the database only."""
+    from app.data.repositories import scholarship_repo
+    from app.data.repositories.db import SessionLocal
+
+    with SessionLocal() as session:
+        try:
+            expired = scholarship_repo.expire_past_deadlines(session, _utcnow())
+        except Exception:  # noqa: BLE001 - a failed sweep retries the next day
+            logger.exception("deadline sweep failed")
+            safe_rollback(session)
+            return
+    logger.info("deadline sweep", extra={"expired": expired})
+
+
 def build_scheduler(interval_minutes: int) -> BackgroundScheduler | None:
     """Returns an unstarted scheduler with the monitoring + retention jobs registered, or
     `None` when `interval_minutes <= 0` (disabled)."""
@@ -144,6 +169,16 @@ def build_scheduler(interval_minutes: int) -> BackgroundScheduler | None:
         hour=3,
         minute=0,
         id=RETENTION_JOB_ID,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3 * 3600,
+    )
+    scheduler.add_job(
+        _run_deadline_sweep,
+        trigger="cron",
+        hour=settings.deadline_sweep_hour_utc,
+        minute=0,
+        id=DEADLINE_SWEEP_JOB_ID,
         max_instances=1,
         coalesce=True,
         misfire_grace_time=3 * 3600,
@@ -197,6 +232,8 @@ def _log_configuration(minutes: int) -> None:
             },
             "llm_backfill_daily_share": settings.llm_backfill_daily_share,
             "llm_budget_timezone": settings.llm_budget_timezone,
+            "confirm_max_pages": settings.confirm_max_pages,
+            "deadline_sweep_hour_utc": settings.deadline_sweep_hour_utc,
         },
     )
 

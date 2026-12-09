@@ -44,6 +44,12 @@ REASONS = (
     "source_not_approved",  # no registry-approved source can vouch for the page
     "record_conflicting",
     "no_official_page",
+    # 006: why a page set did not qualify its record
+    "page_set_partial",  # a page of the programme was over the cap or not allowed to be read
+    "page_set_size",  # a page did not fit the model input limit
+    "sibling_fetch_failed",
+    "sibling_robots_blocked",
+    "sibling_deadline_conflict",  # plan P-19: the pages state different deadlines
 )
 _RETRY_STATES = frozenset({"not_found", "fetch_failed", "deferred", "not_qualified"})
 
@@ -92,6 +98,22 @@ def list_due(db: Session, now: datetime, limit: int) -> list[uuid.UUID]:
     return list(db.execute(stmt).scalars().all())
 
 
+def list_not_qualified_with_page(db: Session, limit: int) -> list[RecordConfirmation]:
+    """The rows of `listed` records whose own page was found and did not qualify them (006, the dry-run preview)."""
+    stmt = (
+        select(RecordConfirmation)
+        .join(Scholarship, Scholarship.id == RecordConfirmation.scholarship_id)
+        .where(
+            Scholarship.verification_status == VerificationStatus.LISTED,
+            RecordConfirmation.state == "not_qualified",
+            RecordConfirmation.official_page_url.is_not(None),
+        )
+        .order_by(Scholarship.retrieved_at.asc(), Scholarship.id.asc())
+        .limit(limit)
+    )
+    return list(db.execute(stmt).scalars().all())
+
+
 def record_outcome(
     db: Session,
     scholarship_id: uuid.UUID,
@@ -107,6 +129,9 @@ def record_outcome(
     truncated: bool | _Unset = UNSET,
     deadline_kind: str | None | _Unset = UNSET,
     eligibility_grounded_count: int | _Unset = UNSET,
+    page_set_fingerprint: str | None | _Unset = UNSET,
+    pages_fetched: int | _Unset = UNSET,
+    pages_skipped: int | _Unset = UNSET,
     confirmed: bool = False,
     base_minutes: int | None = None,
     cap_minutes: int | None = None,
@@ -132,6 +157,12 @@ def record_outcome(
         row.official_page_url = official_page_url
     if page_fingerprint is not UNSET:
         row.page_fingerprint = page_fingerprint
+    if page_set_fingerprint is not UNSET:
+        row.page_set_fingerprint = page_set_fingerprint
+    if pages_fetched is not UNSET:
+        row.pages_fetched = pages_fetched
+    if pages_skipped is not UNSET:
+        row.pages_skipped = pages_skipped
     if truncated is not UNSET:
         row.truncated = bool(truncated)
     if deadline_kind is not UNSET:

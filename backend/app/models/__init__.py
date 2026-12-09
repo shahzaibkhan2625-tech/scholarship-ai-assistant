@@ -15,6 +15,7 @@ from app.models import (  # noqa: F401
     match,
     monitoring,
     profile,
+    record_page,
     requirement,
     scholarship,
     source,

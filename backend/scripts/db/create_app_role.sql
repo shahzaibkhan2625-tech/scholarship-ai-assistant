@@ -73,6 +73,16 @@ BEGIN
   END IF;
 END $$;
 
+-- 6c. Page sets (006, table exists once the 006 B2 migration has run): a record's set is replaced on every run, so the
+--     app role reads, inserts, updates and deletes it. Stated here so a re-run repairs the grant on any database.
+DO $$
+BEGIN
+  IF to_regclass('public.record_page') IS NOT NULL THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE record_page TO scholarship_app;
+    REVOKE TRUNCATE ON TABLE record_page FROM scholarship_app;
+  END IF;
+END $$;
+
 -- 7. Verify (expect: all false except the first row's rolcanlogin).
 SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls
 FROM pg_roles WHERE rolname = 'scholarship_app';

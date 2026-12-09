@@ -9,6 +9,7 @@ also looks for the string forms (`"verified"` / `"VERIFIED"` assigned to a `veri
 it). The scanner is itself tested against synthetic bad sources so the guard cannot pass vacuously."""
 
 import ast
+import hashlib
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parents[2] / "app"
@@ -245,3 +246,26 @@ def test_a_provenance_constructor_elsewhere_in_the_file_does_not_excuse_a_plain_
         "    row.verification_status = VerificationStatus.VERIFIED\n"
     )
     assert len(find_writes(source)) == 1
+
+
+# -- 006 T651 (FR-PAGES-5): the page-set modules are inside the scan, and the conflict policy is unchanged -----------------
+
+PAGE_SET_MODULES = (
+    "tools/find_sibling_pages.py",
+    "data/repositories/record_page_repo.py",
+    "services/record_confirmation.py",
+    "services/fact_grounding.py",
+)
+CONFLICT_RESOLUTION_SHA256 = "d2c3e8de60a1631a763c762af3b47acbb4b9143bb81d228b8a5cd87ac7bcde8a"  # of the LF file
+
+
+def test_the_page_set_modules_are_scanned_and_none_of_them_writes_verified():
+    scanned = {p.relative_to(APP_DIR).as_posix() for p in APP_DIR.rglob("*.py")}
+    for relative in PAGE_SET_MODULES:
+        assert relative in scanned, relative
+        assert find_writes((APP_DIR / relative).read_text(encoding="utf-8")) == [], relative
+
+
+def test_the_conflict_resolution_policy_is_unchanged():
+    content = (APP_DIR / "services" / "conflict_resolution.py").read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(content).hexdigest() == CONFLICT_RESOLUTION_SHA256

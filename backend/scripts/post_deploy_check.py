@@ -3,7 +3,8 @@
 Run after the containers are recreated; see docs/operations-hardening.md "Deploy 010" and "Deploy 003".
 Checks 1-8 are 010's; checks 9-13 are 003's (the Alembic head, the new tables' privileges, the operator budget
 view, a repeated manual run, and the manual start-up-line check); checks 14-19 are 004's (the 004 head, the three new
-tables, no verified record without a promotion, the two coverage counts, a listed record read, the manual start-up line).
+tables, no verified record without a promotion, the two coverage counts, a listed record read, the manual start-up line);
+006's are numbered 20-29 and added batch by batch (22, 23: token usage; 28: a record's page set is readable).
 No new environment variable is needed.
 Everything comes from environment variables (nothing on the command line, nothing read from a
 file) and nothing secret is printed: a failure shows the check number, a fixed description and the
@@ -45,6 +46,7 @@ FOUR_REVISION = "d7f3a1b8c906"  # feature 004's Alembic revision (it descends fr
 # the first 006 migration (as 003's check 9 did for 004).
 SIX_REVISIONS = (
     "c8e2a5f7d140",  # B1: llm_usage
+    "a4f19c6b2e87",  # B2: page set
 )
 THREE_TABLES = ("llm_budget_ledger", "llm_budget_state", "source_check_state")
 FOUR_TABLES = ("record_confirmation", "scholarship_merges", "verification_reclassification")
@@ -171,6 +173,14 @@ class PsycopgSql:
 
         with psycopg.connect(url, connect_timeout=15) as conn:
             row = conn.execute("SELECT id FROM scholarships WHERE verification_status = 'LISTED' LIMIT 1").fetchone()
+            return str(row[0]) if row else None
+
+    def record_with_page_set_id(self, url: str) -> str | None:
+        """Owner, read only: one record that has a stored page set."""
+        import psycopg
+
+        with psycopg.connect(url, connect_timeout=15) as conn:
+            row = conn.execute("SELECT scholarship_id FROM record_page LIMIT 1").fetchone()
             return str(row[0]) if row else None
 
     def measured_usage_count(self, url: str) -> int:
@@ -503,7 +513,7 @@ def run_checks_004(env, client, sql, check_token: str | None, accept_head: tuple
     ]
 
 
-# -- feature 006 (B1: checks 22 and 23; later batches add 20, 21, 24-29) -------------------------------------------------
+# -- feature 006 (B1: checks 22 and 23; B2: check 28; later batches add 20, 21, 24-27, 29) -------------------------------------------------
 
 
 def check_usage_route(client, check_token: str | None, operator_token: str) -> Result:
@@ -535,10 +545,32 @@ def check_usage_row_measured(sql, owner_url: str) -> Result:
     return _ok(23, name)
 
 
+def check_page_set_readable(client, sql, owner_url: str, operator_token: str) -> Result:
+    """Read only. MANUAL until the confirmation step has stored a page set."""
+    name = "a record's page set is readable (official_pages)"
+    try:
+        record_id = sql.record_with_page_set_id(owner_url)
+    except Exception as exc:  # noqa: BLE001 - only the class name may be shown
+        return _fail(28, name, f"could not run the query: {type(exc).__name__}")
+    if not record_id:
+        return Result(
+            28, name, "MANUAL",
+            "no page set yet: after the first run of the confirmation step, read one record and look for official_pages",
+        )
+    view, failure = _expect(client, "GET", f"/scholarships/{record_id}", 28, name, 200, headers=_bearer(operator_token))
+    if failure:
+        return failure
+    body = _json(view)
+    if not (isinstance(body, dict) and body.get("official_pages")):
+        return _fail(28, name, "the record shows no official page")
+    return _ok(28, name)
+
+
 def run_checks_006(env, client, sql, check_token: str | None) -> list[Result]:
     return [
         check_usage_route(client, check_token, env["OPERATOR_TOKEN"]),
         check_usage_row_measured(sql, env["OWNER_DATABASE_URL"]),
+        check_page_set_readable(client, sql, env["OWNER_DATABASE_URL"], env["OPERATOR_TOKEN"]),
     ]
 
 
@@ -592,7 +624,7 @@ def main(argv=None, env=None, client=None, sql=None) -> int:
         detail = f" - {result.reason}" if result.reason else ""
         print(f"{result.status} {result.number}. {result.name}{detail}")
     failed = [r.number for r in results if r.status == "FAIL"]
-    print("RESULT: FAIL (checks " + ", ".join(map(str, failed)) + ")" if failed else "RESULT: no failures (checks 7, 13 and 19 are manual; 18 is manual when no listed record exists; 23 is manual until a generate call has run)")
+    print("RESULT: FAIL (checks " + ", ".join(map(str, failed)) + ")" if failed else "RESULT: no failures (checks 7, 13 and 19 are manual; 18 is manual when no listed record exists; 23 is manual until a generate call has run; 28 is manual until a confirmation run has stored a page set)")
     return 1 if failed else 0
 
 

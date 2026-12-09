@@ -5,7 +5,12 @@ say "unknown" rather than guess, per constitution Principle I. This tool only
 extracts; it never decides eligibility (that stays in the deterministic
 hard_constraints service, per Principle II)."""
 
+from collections.abc import Sequence
+from dataclasses import dataclass
+
 from pydantic import BaseModel, Field, ValidationError
+
+from app.core.config import settings
 
 from app.core.llm_gate import LlmResponseUnparseable
 from app.tools._json_utils import ExtractionParseError, extract_json_object
@@ -108,12 +113,57 @@ class ExtractedScholarshipData(BaseModel):
     funding_details: ExtractedFundingDetails | None = None
 
 
-def extract_requirements_from_page(page_text: str, *, source_url: str) -> ExtractedScholarshipData:
+@dataclass(frozen=True)
+class SetPage:
+    """One fetched page of a record's page set, as text (006 FR-PAGES-6)."""
+
+    url: str
+    role: str
+    text: str
+
+
+def build_page_prompt(page_text: str, *, source_url: str) -> str:
+    return f"Official scholarship page (source: {source_url}):\n\n{page_text[:20000]}"
+
+
+def request_reply(prompt: str) -> str:
+    """ONE generate request with the extraction instruction; the raw reply."""
     from app.core.llm import generate_text
 
-    prompt = f"Official scholarship page (source: {source_url}):\n\n{page_text[:20000]}"
-    raw = generate_text(prompt, system_instruction=_SYSTEM_INSTRUCTION)
+    return generate_text(prompt, system_instruction=_SYSTEM_INSTRUCTION)
+
+
+def parse_reply(raw: str) -> ExtractedScholarshipData:
     try:
         return ExtractedScholarshipData(**extract_json_object(raw))
     except (ExtractionParseError, ValidationError, TypeError):
         raise LlmResponseUnparseable() from None  # 003 FR-ERR-6: the route answers 503, never 500
+
+
+def extract_requirements_from_page(page_text: str, *, source_url: str) -> ExtractedScholarshipData:
+    return parse_reply(request_reply(build_page_prompt(page_text, source_url=source_url)))
+
+
+def select_pages_for_prompt(pages: Sequence[SetPage]) -> tuple[list[SetPage], list[SetPage]]:
+    """`(shown to the model, left out for size)`. Pages are taken in priority order until the next one would pass
+    `CONFIRM_MODEL_INPUT_CHARS`; that one and all after it are left out whole, never cut. The first page is always taken
+    (when it alone is too long it is cut in the prompt, and the grounding flags the set truncated)."""
+    limit = settings.confirm_model_input_chars
+    used = 0
+    for index, page in enumerate(pages):
+        if index and used + len(page.text) > limit:
+            return list(pages[:index]), list(pages[index:])
+        used += len(page.text)
+    return list(pages), []
+
+
+def extract_requirements_from_pages(pages: Sequence[SetPage], *, source_url: str) -> ExtractedScholarshipData:
+    """ONE request over a record's page set, each page behind a fixed marker line (decision P-2)."""
+    included, _ = select_pages_for_prompt(pages)
+    limit = settings.confirm_model_input_chars
+    blocks = [
+        f"=== PAGE {number} ({page.role}) {page.url} ===\n{page.text[:limit]}"
+        for number, page in enumerate(included, start=1)
+    ]
+    prompt = f"Official scholarship pages (source: {source_url}):\n\n" + "\n\n".join(blocks)
+    return parse_reply(request_reply(prompt))

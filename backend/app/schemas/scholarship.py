@@ -13,6 +13,17 @@ from pydantic import BaseModel, ConfigDict
 from app.models.scholarship import LifecycleStatus, VerificationStatus
 
 
+class OfficialPage(BaseModel):
+    """006: one page of the record's official page set, as the last confirmation run left it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    url: str
+    role: str  # intro | eligibility | apply | funding | documents | other
+    fetched_at: datetime | None = None
+    outcome: str  # fetched | fetch_failed | robots_blocked | skipped_cap | skipped_size | not_included
+
+
 class ScholarshipLifecycleView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -31,3 +42,6 @@ class ScholarshipLifecycleView(BaseModel):
     countries: list[str] = []
     country_groups: list[str] = []
     country_raw: str | None = None
+    # 006 (contracts/api-delta.md): additive. Empty for a record with no page set. Each `evidence` item also carries
+    # `evidence_url`, the page its quote was found on (null for facts stored before 006).
+    official_pages: list[OfficialPage] = []

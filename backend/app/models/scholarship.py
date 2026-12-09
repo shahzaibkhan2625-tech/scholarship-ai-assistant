@@ -145,6 +145,8 @@ class ScholarshipField(Base):
     confidence: Mapped[str] = mapped_column(String, nullable=False)
     source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     evidence_snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 006 FR-PAGES-4: the page of the record's page set in which the quote was re-found (NULL for facts stored before 006).
+    evidence_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     scholarship: Mapped["Scholarship"] = relationship(back_populates="fields")

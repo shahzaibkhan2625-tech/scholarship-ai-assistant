@@ -13,6 +13,7 @@ PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE")
 # table -> the privileges the app role must hold (and, for the others, must NOT hold)
 EXPECTED = {
     "llm_usage": {"SELECT", "INSERT", "DELETE"},  # B1: no UPDATE (a usage row is never edited)
+    "record_page": {"SELECT", "INSERT", "UPDATE", "DELETE"},  # B2: a record's page set is replaced on every run
 }
 
 

@@ -15,7 +15,8 @@ def test_build_scheduler_registers_guarded_monitor_interval_job():
     scheduler = build_scheduler(15)
     assert scheduler is not None and not scheduler.running
     jobs = {job.id: job for job in scheduler.get_jobs()}
-    assert set(jobs) == {JOB_ID, RETENTION_JOB_ID}  # monitoring + daily retention (T230)
+    # monitoring + daily retention (T230) + the daily deadline sweep (006 T666, deviation N-12 item 1)
+    assert set(jobs) == {JOB_ID, RETENTION_JOB_ID, "deadline_sweep"}
     job = jobs[JOB_ID]
     assert job.max_instances == 1
     assert job.coalesce is True

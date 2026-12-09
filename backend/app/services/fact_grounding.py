@@ -13,17 +13,24 @@ grammar (ISO date or datetime, `D Month YYYY`, `Month D, YYYY`; `D/M/YYYY` is am
 and is rejected: a wrong deadline is worse than an unknown one). A page longer than the model input limit is flagged
 `truncated`, so the part the model never saw cannot silently count (audit P4-EL-3).
 
+006: for a page SET each fact is grounded against one page's own text at a time (`ground_facts_for_set`), never against
+the pages joined together, and names the first page that holds its quote. `scan_sibling_deadlines` (plan P-19) reads the
+dates of deadline sentences so that pages which disagree can block a promotion; it never supplies a date.
+
 Pure functions: no database, no network, no provider."""
 
+import calendar
 import re
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
 from app.core.config import settings
 from app.data.reference.countries import COUNTRIES, lookup_alias
+from app.data.reference.keywords import DEADLINE_PHRASES
 from app.services.country import CountryResult, country_parts, normalize_country_value
-from app.tools.extract_requirements import ExtractedFundingDetails, ExtractedRequirement, ExtractedScholarshipData
+from app.tools.extract_requirements import ExtractedFundingDetails, ExtractedRequirement, ExtractedScholarshipData, SetPage
 from app.tools.ground_check import ground_check
 
 __all__ = [
@@ -32,7 +39,12 @@ __all__ = [
     "GroundedPage",
     "GroundedRequirement",
     "SNIPPET_MAX",
+    "DeadlineScan",
+    "explain_requirement",
+    "ScannedDeadline",
     "ground_facts",
+    "ground_facts_for_set",
+    "scan_sibling_deadlines",
     "qualification",
     "parse_dates",
     "quote_is_grounded",
@@ -57,6 +69,10 @@ _DAY_MONTH_RE = re.compile(rf"(?<!\d)(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_M
 _MONTH_DAY_RE = re.compile(rf"(?<![a-z]){_MONTH}\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})(?!\d)", re.IGNORECASE)
 _WHITESPACE_RE = re.compile(r"\s+")
 _WORD_RE = re.compile(r"[a-z0-9]+")
+_ZERO_WIDTH_RE = re.compile("[\u200b\u200c\u200d\ufeff]")
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?;])\s+")
+_ABBREVIATION_END_RE = re.compile(rf"\b(?:{_MONTH}|a\.m|p\.m)\.$", re.IGNORECASE)
+_OLD_CYCLE_MONTHS = 9  # plan P-19
 
 
 @dataclass(frozen=True)
@@ -69,12 +85,14 @@ class GroundedRequirement:
     value_status: str  # `known` only when grounded
     confidence: str  # `verified` only when grounded, `inferred` for a value the model gave but the page does not back
     snippet: str | None
+    evidence_url: str | None = None  # 006: the page of the set the quote was found in
 
 
 @dataclass(frozen=True)
 class GroundedFunding:
     fields: dict[str, Any]  # the non-null funding fields, without the model's own labels
     snippet: str
+    evidence_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +106,8 @@ class GroundedPage:
     closing_snippet: str | None = None
     eligibility_grounded_count: int = 0
     countries: CountryResult | None = None  # host countries, only when every one is named on the page (004 R-4)
+    deadline_evidence_url: str | None = None
+    closing_evidence_url: str | None = None
 
 
 def _normalize(text: str) -> str:
@@ -178,6 +198,29 @@ def _ground_requirement(page_text: str, requirement: ExtractedRequirement) -> Gr
     )
 
 
+def explain_requirement(page_text: str, requirement: ExtractedRequirement) -> dict:
+    """Why one extracted requirement does or does not count (the 006 `probe` command): the two grounding checks, the
+    result, and the first reason it does not count towards eligibility (None when it does)."""
+    quote = requirement.evidence
+    quote_in_page = quote_is_grounded(quote, page_text)
+    value_in_quote = bool(quote) and _value_in_quote(requirement, _normalize(quote or ""))
+    grounded = _ground_requirement(page_text, requirement).grounded
+    if not (quote or "").strip():
+        reason = "no_quote"
+    elif not quote_in_page:
+        reason = "quote_not_in_page"
+    elif not value_in_quote:
+        reason = "value_not_in_quote"
+    elif requirement.category not in ELIGIBILITY_CATEGORIES:
+        reason = "category_not_eligibility"
+    else:
+        reason = None
+    return {
+        "category": requirement.category, "value": requirement.value, "quote_in_page": quote_in_page,
+        "value_in_quote": value_in_quote, "grounded": grounded, "first_failing_reason": reason,
+    }
+
+
 def _ground_funding(page_text: str, funding: ExtractedFundingDetails | None) -> GroundedFunding | None:
     if funding is None or not quote_is_grounded(funding.evidence, page_text):
         return None
@@ -260,3 +303,95 @@ def ground_facts(page_text: str, extracted: ExtractedScholarshipData, *, max_inp
         countries=_ground_countries(page_text, extracted.country),
         eligibility_grounded_count=sum(1 for r in requirements if r.grounded and r.value_status == "known" and r.category in ELIGIBILITY_CATEGORIES),
     )
+
+
+def ground_facts_for_set(
+    pages: Sequence[SetPage], extracted: ExtractedScholarshipData, *, max_input_chars: int | None = None
+) -> GroundedPage:
+    """Ground every fact of `extracted` against the page set, ONE page at a time (006 FR-PAGES-4, FR-PAGES-5). `pages` are
+    the pages the model was shown, in position order. Each fact takes the first page whose own text grounds it, so a
+    quote that spans two pages grounds nowhere. A page over the input limit makes the whole set `truncated`."""
+    per_page = [(page.url, ground_facts(page.text, extracted, max_input_chars=max_input_chars)) for page in pages]
+    requirements = []
+    for index in range(len(extracted.requirements)):
+        found = next(
+            (replace(g.requirements[index], evidence_url=url) for url, g in per_page if g.requirements[index].grounded), None
+        )
+        requirements.append(found or per_page[0][1].requirements[index])
+    deadline_url, deadline_page = next(((u, g) for u, g in per_page if g.deadline_kind is not None), (None, None))
+    closing_url, closing = next(((u, g.closing_snippet) for u, g in per_page if g.closing_snippet), (None, None))
+    funding = next((replace(g.funding, evidence_url=u) for u, g in per_page if g.funding is not None), None)
+    return GroundedPage(
+        truncated=any(g.truncated for _, g in per_page),
+        deadline_kind=deadline_page.deadline_kind if deadline_page else None,
+        deadline=deadline_page.deadline if deadline_page else None,
+        deadline_snippet=deadline_page.deadline_snippet if deadline_page else None,
+        requirements=requirements,
+        funding=funding,
+        closing_snippet=closing,
+        countries=next((g.countries for _, g in per_page if g.countries is not None), None),
+        eligibility_grounded_count=sum(
+            1 for r in requirements if r.grounded and r.value_status == "known" and r.category in ELIGIBILITY_CATEGORIES
+        ),
+        deadline_evidence_url=deadline_url,
+        closing_evidence_url=closing_url,
+    )
+
+
+@dataclass(frozen=True)
+class ScannedDeadline:
+    deadline: date
+    url: str
+    quote: str
+
+
+@dataclass(frozen=True)
+class DeadlineScan:
+    conflicts: list[ScannedDeadline] = field(default_factory=list)  # block the promotion
+    old_cycle: list[ScannedDeadline] = field(default_factory=list)  # ignored: an earlier round's date
+
+
+def _sentences(text: str) -> list[str]:
+    """Sentences, erring on the side of keeping them together: a split after "Mar." or "p.m.", or before a lower-case
+    letter or a digit, is not a sentence end (a date cut off from its phrase would go unseen)."""
+    sentences: list[str] = []
+    for part in _SENTENCE_END_RE.split(_ZERO_WIDTH_RE.sub("", text)):
+        if sentences and part and (part[0].islower() or part[0].isdigit() or _ABBREVIATION_END_RE.search(sentences[-1])):
+            sentences[-1] = f"{sentences[-1]} {part}"
+        else:
+            sentences.append(part)
+    return sentences
+
+
+def _quote_showing(sentence: str, stated: date) -> str:
+    """A verbatim piece of the sentence, at most the snippet length, that contains the date: a flattened page can put a
+    long menu in front of it."""
+    if len(sentence) <= SNIPPET_MAX:
+        return sentence.strip()
+    matches = (m for pattern in (_ISO_RE, _DAY_MONTH_RE, _MONTH_DAY_RE) for m in pattern.finditer(sentence))
+    position = next((m.start() for m in matches if parse_dates(m.group()) == [stated]), 0)
+    return _snippet(sentence[max(0, position - SNIPPET_MAX // 2) :])
+
+
+def _months_before(day: date, months: int) -> date:
+    year, month = divmod(day.year * 12 + day.month - 1 - months, 12)
+    return date(year, month + 1, min(day.day, calendar.monthrange(year, month + 1)[1]))
+
+
+def scan_sibling_deadlines(pages: Sequence[SetPage], model_deadline: date, *, today: date) -> DeadlineScan:
+    """The dates that deadline sentences of the pages state and that differ from the extracted, grounded deadline (plan
+    P-19). A date already past AND at least nine months before it belongs to an old cycle and is set apart; every other
+    different date is a conflict. This only ever vetoes: nothing here picks or replaces a deadline."""
+    phrases = [re.compile(rf"\b{re.escape(p)}") for p in DEADLINE_PHRASES["en"]]
+    threshold = _months_before(model_deadline, _OLD_CYCLE_MONTHS)
+    found: dict[date, ScannedDeadline] = {}
+    for page in pages:
+        for sentence in _sentences(page.text):
+            normal = _normalize(sentence)
+            if not any(p.search(normal) for p in phrases):
+                continue
+            for stated in parse_dates(sentence):
+                if stated != model_deadline:
+                    found.setdefault(stated, ScannedDeadline(stated, page.url, _quote_showing(sentence, stated)))
+    old = [d for d in found.values() if d.deadline < today and d.deadline <= threshold]
+    return DeadlineScan(conflicts=[d for d in found.values() if d not in old], old_cycle=old)

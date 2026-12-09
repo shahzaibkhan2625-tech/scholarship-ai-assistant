@@ -10,11 +10,13 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.hosts import normalize_host
 from app.core.names import name_key
+from app.data.repositories import record_page_repo
 from app.models.funding import FundingDetails
 from app.models.record_confirmation import RecordConfirmation
 from app.models.requirement import Requirement, RequirementCategory
 from app.models.scholarship import LifecycleStatus, Scholarship, ScholarshipField, VerificationStatus
 from app.models.source import ScholarshipSource, SourceRegistry, SourceStatus
+from app.services.verification import VerificationInput, compute_lifecycle_status
 
 if TYPE_CHECKING:  # the grounded facts are duck-typed here: the repository stays free of service imports
     from app.services.country import CountryResult
@@ -271,15 +273,15 @@ def evidence_entries(db: Session, scholarship: Scholarship) -> list[dict]:
         select(ScholarshipField).where(ScholarshipField.scholarship_id == scholarship.id).order_by(ScholarshipField.key)
     ).scalars():
         if field.evidence_snippet and field.key in ("deadline", "deadline_state"):
-            entries.append({"fact": field.key, "value_status": field.value_status, "snippet": field.evidence_snippet, "source_url": source_url})
+            entries.append({"fact": field.key, "value_status": field.value_status, "snippet": field.evidence_snippet, "source_url": source_url, "evidence_url": field.evidence_url})
     for requirement in db.execute(
         select(Requirement).where(Requirement.scholarship_id == scholarship.id).order_by(Requirement.key)
     ).scalars():
         if requirement.evidence_snippet:
-            entries.append({"fact": f"requirement:{requirement.key}", "value_status": requirement.value_status, "snippet": requirement.evidence_snippet, "source_url": source_url})
+            entries.append({"fact": f"requirement:{requirement.key}", "value_status": requirement.value_status, "snippet": requirement.evidence_snippet, "source_url": source_url, "evidence_url": requirement.evidence_url})
     funding = db.execute(select(FundingDetails).where(FundingDetails.scholarship_id == scholarship.id)).scalars().first()
     if funding is not None and funding.evidence_snippet:
-        entries.append({"fact": "funding", "value_status": funding.value_status, "snippet": funding.evidence_snippet, "source_url": source_url})
+        entries.append({"fact": "funding", "value_status": funding.value_status, "snippet": funding.evidence_snippet, "source_url": source_url, "evidence_url": funding.evidence_url})
     return entries
 
 
@@ -345,7 +347,7 @@ def has_country_fields(scholarship: Scholarship) -> bool:
 
 def _upsert_field(
     db: Session, scholarship: Scholarship, key: str, value, value_status: str, snippet: str | None,
-    source_id: uuid.UUID | None, now: datetime,
+    source_id: uuid.UUID | None, now: datetime, evidence_url: str | None = None,
 ) -> None:
     field = _field(db, scholarship.id, key)
     if field is None:
@@ -356,7 +358,65 @@ def _upsert_field(
     field.confidence = "verified"  # grounded: its quote was re-found in the fetched page (ADR-0017 decision 3)
     field.source_id = source_id
     field.evidence_snippet = snippet
+    field.evidence_url = evidence_url
     field.last_verified_at = now
+
+
+OLD_CYCLE_KEY = "sibling_deadline_old_cycle_ignored"  # 006, plan P-19: the earlier-round dates a run set apart
+
+
+def count_old_cycle_deadlines_ignored(db: Session) -> int:
+    """How many dates the last run of each record ignored as an old cycle (plan P-19)."""
+    values = db.execute(select(ScholarshipField.value).where(ScholarshipField.key == OLD_CYCLE_KEY)).scalars().all()
+    return sum(len(v) for v in values if isinstance(v, list))
+
+
+def _store_old_cycle(db: Session, scholarship_id: uuid.UUID, ignored: list[dict], source_id, now: datetime) -> None:
+    field = _field(db, scholarship_id, OLD_CYCLE_KEY)
+    if not ignored:
+        if field is not None:
+            db.delete(field)
+        return
+    if field is None:
+        field = ScholarshipField(scholarship_id=scholarship_id, key=OLD_CYCLE_KEY)
+        db.add(field)
+    field.value = ignored
+    field.value_status, field.confidence, field.source_id, field.last_verified_at = "not_applicable", "inferred", source_id, now
+
+
+def expire_if_deadline_passed(db: Session, scholarship: Scholarship, now: datetime) -> bool:
+    """006 FR-FACT-2: the existing lifecycle rule (`compute_lifecycle_status`) for one record: a stored deadline that has
+    passed makes it `expired`. `closed` and `expired` are terminal, `source_unavailable` is left as it is, and a record
+    without a deadline is untouched. Does not commit. True when the record became `expired`."""
+    if scholarship.deadline is None or scholarship.lifecycle_status in (LifecycleStatus.CLOSED, LifecycleStatus.EXPIRED):
+        return False
+    status = compute_lifecycle_status(
+        VerificationInput(
+            retrieved_at=scholarship.retrieved_at,
+            last_verified_at=scholarship.last_verified_at,
+            deadline=scholarship.deadline,
+            official_source_confirmed=False,
+            closing_status=scholarship.closing_status,
+            source_unavailable=scholarship.lifecycle_status == LifecycleStatus.SOURCE_UNAVAILABLE,
+            now=now,
+        )
+    )
+    if status != LifecycleStatus.EXPIRED:
+        return False
+    scholarship.lifecycle_status = status
+    return True
+
+
+def expire_past_deadlines(db: Session, now: datetime) -> int:
+    """006 FR-FACT-2: `expire_if_deadline_passed` for every non-terminal record with a past deadline, whatever its source.
+    No fetch and no model. Commits; returns how many records became `expired`."""
+    stmt = select(Scholarship).where(
+        Scholarship.deadline < now.date(),
+        Scholarship.lifecycle_status.not_in([LifecycleStatus.CLOSED, LifecycleStatus.EXPIRED]),
+    )
+    expired = sum(expire_if_deadline_passed(db, s, now) for s in db.execute(stmt).scalars().all())
+    db.commit()
+    return expired
 
 
 def field_row(db: Session, scholarship_id: uuid.UUID, key: str) -> ScholarshipField | None:
@@ -375,15 +435,23 @@ def confirmed_monitored_keys(db: Session, scholarship_id: uuid.UUID) -> frozense
 
 def store_confirmed_facts(
     db: Session, scholarship_id: uuid.UUID, grounded: "GroundedPage", *, source_id: uuid.UUID | None, now: datetime,
-    deadline_resolution=None,
+    deadline_resolution=None, conflict_evidence: dict[str, dict] | None = None,
+    pages: list[record_page_repo.PageRow] | None = None, old_cycle: list[dict] | None = None,
 ) -> None:
-    """Write the GROUNDED facts of one official page, each with its evidence snippet (FR-VERIFY-9). An ungrounded fact is
+    """Write the GROUNDED facts of one official page set, each with its evidence snippet (FR-VERIFY-9) and the page it
+    was found on (006 FR-PAGES-4). `pages` replaces the record's page set; `conflict_evidence` maps a conflicting
+    deadline value to the page and quote that state it, kept beside the value for a later human review (plan P-19). A
+    grounded deadline that is already past expires the record in the same transaction (006 FR-FACT-2). An ungrounded fact is
     never written, so a known value is never replaced by an unknown one; a grounded requirement replaces a stored one of
     the same key, because a stored value without a quote came from a listing or a model label. Sets `last_verified_at`.
     Commits once at the end: an exception before that leaves the record untouched (the caller rolls back)."""
     scholarship = db.get(Scholarship, scholarship_id)
     if scholarship is None:
         return
+    deadline_stored = False
+    if pages is not None:
+        record_page_repo.replace_set(db, scholarship_id, pages)
+        _store_old_cycle(db, scholarship_id, old_cycle or [], source_id, now)
 
     if (
         grounded.deadline_kind == "date" and grounded.deadline is not None
@@ -395,18 +463,29 @@ def store_confirmed_facts(
         if field is None:
             field = ScholarshipField(scholarship_id=scholarship_id, key="deadline")
             db.add(field)
-        field.value = [{"source_id": v.source_id, "value": v.value} for v in deadline_resolution.conflicting_values]
+        field.value = [
+            {"source_id": v.source_id, "value": v.value, **(conflict_evidence or {}).get(v.value, {})}
+            for v in deadline_resolution.conflicting_values
+        ]
         field.value_status, field.confidence, field.source_id, field.evidence_snippet = "conflicting", "inferred", source_id, None
+        field.evidence_url = None
         scholarship.verification_status = VerificationStatus.CONFLICTING
     elif grounded.deadline_kind == "date" and grounded.deadline is not None:
         scholarship.deadline = grounded.deadline
-        _upsert_field(db, scholarship, "deadline", grounded.deadline.isoformat(), "known", grounded.deadline_snippet, source_id, now)
+        _upsert_field(
+            db, scholarship, "deadline", grounded.deadline.isoformat(), "known", grounded.deadline_snippet, source_id, now,
+            grounded.deadline_evidence_url,
+        )
+        deadline_stored = True
         stale = _field(db, scholarship_id, "deadline_state")
         if stale is not None:
             db.delete(stale)
     elif grounded.deadline_kind in _NON_DATE_DEADLINE_STATES:
         status = "known" if grounded.deadline_kind == "rolling" else "not_applicable"
-        _upsert_field(db, scholarship, "deadline_state", grounded.deadline_kind, status, grounded.deadline_snippet, source_id, now)
+        _upsert_field(
+            db, scholarship, "deadline_state", grounded.deadline_kind, status, grounded.deadline_snippet, source_id, now,
+            grounded.deadline_evidence_url,
+        )
 
     existing = {r.key: r for r in db.execute(select(Requirement).where(Requirement.scholarship_id == scholarship_id)).scalars()}
     for fact in grounded.requirements:
@@ -427,6 +506,7 @@ def store_confirmed_facts(
         row.value_status = "known"
         row.confidence = "verified"
         row.evidence_snippet = fact.snippet
+        row.evidence_url = fact.evidence_url
 
     if grounded.funding is not None:
         funding = db.execute(select(FundingDetails).where(FundingDetails.scholarship_id == scholarship_id)).scalars().first()
@@ -438,6 +518,7 @@ def store_confirmed_facts(
         funding.value_status = "known"
         funding.confidence = "verified"
         funding.evidence_snippet = grounded.funding.snippet
+        funding.evidence_url = grounded.funding.evidence_url
 
     if grounded.closing_snippet:
         # 004 FR-DATA-3 (SM-01): an explicit closing sentence re-found in the page. The lifecycle follows the existing rule
@@ -445,10 +526,15 @@ def store_confirmed_facts(
         # a successful fetch, extraction and grounding.
         scholarship.closing_status = "closed"
         scholarship.lifecycle_status = LifecycleStatus.CLOSED
-        _upsert_field(db, scholarship, "closing_evidence", grounded.closing_snippet, "known", grounded.closing_snippet, source_id, now)
+        _upsert_field(
+            db, scholarship, "closing_evidence", grounded.closing_snippet, "known", grounded.closing_snippet, source_id, now,
+            grounded.closing_evidence_url,
+        )
 
     if grounded.countries is not None and grounded.countries.codes:
         set_country(scholarship, grounded.countries, source_id=source_id, grounded=True, now=now)  # replaces a legacy column value
 
     scholarship.last_verified_at = now
+    if deadline_stored:
+        expire_if_deadline_passed(db, scholarship, now)
     db.commit()

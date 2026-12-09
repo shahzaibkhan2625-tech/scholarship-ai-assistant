@@ -1,6 +1,6 @@
 """Record-trust eval case (004 T580; constitution Principle V; ADR-0013, ADR-0017).
 
-Scores the rule that decides `verified` against seven fixed records, without a database, a network or a model:
+Scores the rule that decides `verified` against ten fixed records, without a database, a network or a model:
 
   1. a record whose own page states a deadline date and an eligibility requirement, both quoted      -> verified
   2. a record whose page states no deadline at all                                                    -> listed
@@ -10,6 +10,12 @@ Scores the rule that decides `verified` against seven fixed records, without a d
   6. a record only seen on a listing (its own page was never found or fetched)                        -> listed
   7. a record whose model labelled every fact `known` and `verified` but quoted nothing              -> listed
 
+006 adds three page-set cases, grounded one page at a time (`ground_facts_for_set`):
+
+  8. the short quota statement of the AZS page, quoted word for word, with its deadline              -> verified
+  9. a record whose deadline and eligibility are on two different sibling pages                      -> verified
+ 10. the same quota statement paraphrased by the model                                               -> listed
+
 Each page text and extraction goes through the real deterministic grounding (`ground_facts`) and the real qualification rule
 (`qualification`), the same ones the confirmation step uses. The score is the fraction of fixtures that get the expected
 status (threshold 1.0, zero tolerance): a rule that lets a model label, a missing deadline or an unquoted fact produce
@@ -18,8 +24,13 @@ step and the database, so the eval cannot drift from production."""
 
 from dataclasses import dataclass
 
-from app.services.fact_grounding import ground_facts, qualification
-from app.tools.extract_requirements import ExtractedFundingDetails, ExtractedRequirement, ExtractedScholarshipData
+from app.services.fact_grounding import ground_facts, ground_facts_for_set, qualification
+from app.tools.extract_requirements import (
+    ExtractedFundingDetails,
+    ExtractedRequirement,
+    ExtractedScholarshipData,
+    SetPage,
+)
 
 GPA_SENTENCE = "Applicants must hold a Bachelor degree with a minimum GPA of 3.5."
 DATE_SENTENCE = "The application closes on 15 January 2027."
@@ -77,6 +88,51 @@ def status_of(fixture: Fixture) -> str:
     return "verified" if qualification(ground_facts(fixture.page_text, fixture.extracted)) is None else "listed"
 
 
+AZS_TEXT = (
+    "The Government Republic of Azerbaijan is providing three (3) scholarship slots for Pakistan/AJ&K national in "
+    "bachelor, master and doctoral. Deadline for applications on HEC scholarship portal is: 20 March 2026."
+)
+AZS_QUOTE = "providing three (3) scholarship slots for Pakistan/AJ&K national in bachelor, master and doctoral"
+AZS_DEADLINE = "Deadline for applications on HEC scholarship portal is: 20 March 2026"
+
+
+@dataclass(frozen=True)
+class SetFixture:
+    name: str
+    pages: tuple[tuple[str, str], ...]  # (role, text), the intro first
+    extracted: ExtractedScholarshipData
+    expected: str  # verified | listed
+
+
+def _quota(quote: str) -> ExtractedScholarshipData:
+    return _data(
+        [dict(category="nationality", key="nationality", value="Pakistan", evidence=quote)],
+        deadline="2026-03-20", deadline_kind="date", deadline_evidence=AZS_DEADLINE,
+    )
+
+
+def pageset_fixtures() -> list[SetFixture]:
+    return [
+        SetFixture("azs short statement", (("intro", AZS_TEXT),), _quota(AZS_QUOTE), "verified"),
+        SetFixture(
+            "intro plus siblings",
+            (("intro", "The fund supports students."), ("eligibility", GPA_SENTENCE), ("apply", DATE_SENTENCE)),
+            _data([GPA_REQUIREMENT], deadline="2027-01-15", deadline_kind="date", deadline_evidence=DATE_SENTENCE),
+            "verified",
+        ),
+        SetFixture(
+            "paraphrased quota", (("intro", AZS_TEXT),),
+            _quota("three scholarships are offered to nationals of Pakistan and AJ&K"), "listed",
+        ),
+    ]
+
+
+def status_of_set(fixture: SetFixture) -> str:
+    pages = [SetPage(url=f"https://eval.invalid/{n}", role=role, text=text) for n, (role, text) in enumerate(fixture.pages)]
+    return "verified" if qualification(ground_facts_for_set(pages, fixture.extracted)) is None else "listed"
+
+
 def score() -> float:
-    cases = fixtures()
-    return sum(1 for f in cases if status_of(f) == f.expected) / len(cases)
+    results = [status_of(f) == f.expected for f in fixtures()]
+    results += [status_of_set(f) == f.expected for f in pageset_fixtures()]
+    return sum(results) / len(results)

@@ -300,6 +300,7 @@ The 004 hand-overs are closed: the 11 EACEA records whose detail links leave the
 
 - **Sibling page fetch fails or is disallowed by robots**: the record stays `listed` and unchanged; the failure is recorded as a distinct outcome and never reads as "no scholarship" (004 / 003 rule).
 - **Sibling pages disagree** (two different deadlines): the record is not promoted and is marked conflicting under the existing conflict rules; no model decides.
+  - *2026-12-10 (N-12, plan P-19)*: the disagreement is found by a deterministic deadline-phrase scan that can only block promotion; a past date at least 9 months before the extracted one is an old cycle and is ignored.
 - **A page set changes after `verified`**: the next run re-evaluates it; if the deadline or eligibility is no longer grounded the record drops back to `listed` (004 edge case, unchanged).
 - **Past deadline on a verified record**: it is `verified` and expired together; status and lifecycle both shown.
 - **Budget exhausted mid-set**: the step records progress per page and resumes later under the backfill class; a record is promoted from a partial set only if both the deadline and the eligibility are already grounded from pages fetched in full (Decision D-6).

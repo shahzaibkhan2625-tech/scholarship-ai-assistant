@@ -7,7 +7,7 @@ One row per scholarship, created lazily the first time the step reaches a `liste
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, SmallInteger, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -37,6 +37,11 @@ class RecordConfirmation(Base):
     deadline_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
     eligibility_grounded_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 006 FR-PAGES-6: the hash of the ordered page fingerprints of the last run's page set; `page_fingerprint` stays the
+    # intro page's own. The counts are of that run (skipped: for the cap, the size or robots).
+    page_set_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pages_fetched: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    pages_skipped: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()

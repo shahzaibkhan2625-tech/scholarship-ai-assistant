@@ -20,6 +20,7 @@ from app.models import classify_pending  # noqa: F401  (registers classify_pendi
 from app.models import record_confirmation  # noqa: F401  (registers record_confirmation)
 from app.models import merges  # noqa: F401  (registers scholarship_merges, verification_reclassification)
 from app.models import llm_usage  # noqa: F401  (registers llm_usage)
+from app.models import record_page  # noqa: F401  (registers record_page)
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

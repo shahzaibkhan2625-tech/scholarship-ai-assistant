@@ -99,6 +99,10 @@ class Settings(BaseSettings):
     confirm_backoff_cap_minutes: int = Field(default=1440, ge=1, alias="CONFIRM_BACKOFF_CAP_MINUTES")
     embed_batch_max: int = Field(default=100, ge=1, alias="EMBED_BATCH_MAX")  # an estimate until Batch 5 reads the limit
     confirm_model_input_chars: int = Field(default=20000, ge=1000, alias="CONFIRM_MODEL_INPUT_CHARS")
+    # 006 (FR-PAGES-2, decision P-3): the most pages read for one record, COUNTING the found (intro) page. 1 = intro only.
+    confirm_max_pages: int = Field(default=5, ge=1, le=10, alias="CONFIRM_MAX_PAGES")
+    # 006 (FR-FACT-2): the hour (UTC) of the daily sweep that expires records whose stored deadline has passed.
+    deadline_sweep_hour_utc: int = Field(default=2, ge=0, le=23, alias="DEADLINE_SWEEP_HOUR_UTC")
 
     cadence_weekly_minutes: int = Field(default=1440, ge=15, alias="CADENCE_WEEKLY_MINUTES")
     cadence_monthly_minutes: int = Field(default=10080, ge=15, alias="CADENCE_MONTHLY_MINUTES")
