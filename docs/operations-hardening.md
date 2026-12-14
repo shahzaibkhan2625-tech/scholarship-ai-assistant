@@ -222,6 +222,11 @@ Backup recovery is demonstrated by you, not by the build (SC-009).
   shapes and runs in CI; `pip-audit --strict` runs in CI (`.github/workflows/ci.yml`) with
   two documented ignores (python-jose CVE-2026-85394, ecdsa PYSEC-2026-1325). Both have no
   upstream fix; re-check them whenever python-jose or ecdsa release, and drop the ignore then.
+  Since 2026-12-14 it also ignores four orjson 3.12.0 advisories (PYSEC-2026-4403, -4404, -4405,
+  -4406): orjson is only a transitive dependency (langgraph-sdk, langsmith); app code never imports
+  it, the LangGraph SDK client is not used and LangSmith tracing is not configured; no fixed
+  release exists on 2026-12-14 (PyPI latest, 3.13.0, is still affected). Remove these ignores and
+  bump orjson as soon as a fixed release appears.
 - **Rotating `JWT_SECRET_KEY` invalidates every session** (users must log in again). Rotate
   on suspected leak. Rotate SMTP/Qdrant/Gemini/Neon credentials at the provider, edit `.env`,
   recreate the backend container.

@@ -26,5 +26,5 @@ ROLE_KEYWORDS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
 # language -> phrases that mark a sentence as stating an application deadline (plan P-19). A date in any other sentence
 # is not read as a deadline.
 DEADLINE_PHRASES: dict[str, tuple[str, ...]] = {
-    "en": ("deadline", "last date", "closing date", "apply by", "applications close"),
+    "en": ("deadline", "last date", "closing date", "apply by", "applications close", "application closes"),
 }

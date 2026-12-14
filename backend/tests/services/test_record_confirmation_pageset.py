@@ -473,3 +473,24 @@ def test_a_single_page_rolling_record_with_a_deadline_sentence_is_unchanged(sess
     r = world.refresh(record)
     assert r.verification_status == VerificationStatus.VERIFIED
     assert scholarship_repo.deadline_state(session, r) == "rolling"
+
+
+# -- P-19 (2026-12-14): the wording "The application closes on ..." is a deadline phrase -------------------------------------
+
+
+def test_a_sibling_saying_the_application_closes_on_a_different_date_is_a_conflict(session, monkeypatch):
+    sentence = "The application closes on 28 February 2027."
+    world = PageSetWorld(session, monkeypatch, intro_body=f"<p>{sentence}</p>")  # How To Apply: 15 January 2027
+    [record] = world.records
+    result = _drain(world)
+    r = world.refresh(record)
+    assert result.promoted == 0 and r.verification_status == VerificationStatus.CONFLICTING
+    assert _row(world, record).last_reason == "sibling_deadline_conflict"
+    kept = {v["value"]: v["evidence_snippet"] for v in _field(world, record, "deadline").value}
+    assert set(kept) == {"2027-01-15", "2027-02-28"} and kept["2027-02-28"].endswith(sentence)
+
+
+def test_the_same_wording_with_the_same_date_is_no_conflict(session, monkeypatch):
+    world = PageSetWorld(session, monkeypatch, intro_body="<p>The application closes on 15 January 2027.</p>")
+    _drain(world)
+    assert world.refresh(world.records[0]).verification_status == VerificationStatus.VERIFIED

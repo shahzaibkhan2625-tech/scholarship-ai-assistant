@@ -184,6 +184,7 @@ B1 → B2 (B2 uses the usage scope for the confirmation step) → B3 (B3 reads `
 ## B2 batch-done checkpoint
 
 - [ ] T672 **Batch-done B2**: targeted tests green; **[MANAGER]** full run on `wip-006-b2-verify` (Linux, Postgres 16, `pip-audit`, eval gate at 1.0); then push. The 004 tests for single-page confirmation, grounding and the single writer must pass unchanged — specs/006-source-coverage-at-scale/tasks.md (EXTENDED) — Depends: T671, T655, T666, T667, T669, T642, T651, T654, T662 — Satisfies: SC-001, SC-002, SC-003, SC-004
+  - *Manager run, 2026-12-14, `wip-006-b2-verify` at `a51b4e7`*: 2907 passed, 3 skipped, 0 failed; evals 5/5 PASS; repeat runs of the page-set tests 3x green; the 004 specs unchanged. `pip-audit` found four new orjson 3.12.0 advisories (PYSEC-2026-4403 to -4406) with no fixed release (PyPI latest 3.13.0 is still affected): decided to ignore them in CI as a documented, transitive-only exception (`ci.yml`, `docs/operations-hardening.md`), to be removed with an orjson bump as soon as a fix exists. T672 stays open until the owner probe (T660) and the conditional T661-T662 are settled.
 
 ---
 

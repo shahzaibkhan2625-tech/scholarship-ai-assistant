@@ -188,7 +188,7 @@ def test_the_boundary_a_past_date_just_under_nine_months_earlier_is_a_conflict()
 
 
 def test_nine_months_before_the_model_date_but_not_yet_past_is_a_conflict():
-    scan = _scan(INTRO, "The deadline is 1 January 2027.", model=date(2027, 12, 31), today=TODAY)
+    scan = _scan("The fund supports students.", "The deadline is 1 January 2027.", model=date(2027, 12, 31), today=TODAY)
     assert [c.deadline for c in scan.conflicts] == [date(2027, 1, 1)] and scan.old_cycle == []
 
 
@@ -228,3 +228,8 @@ def test_the_kept_quote_always_shows_the_date_even_after_a_long_unpunctuated_pre
 def test_without_an_extracted_date_every_stated_deadline_date_is_a_conflict():
     scan = _scan("Applications are accepted all year.", "The deadline is 1 March 2027. The last date was 1 March 2020.", model=None)
     assert [c.deadline for c in scan.conflicts] == [date(2027, 3, 1), date(2020, 3, 1)] and scan.old_cycle == []
+
+
+@pytest.mark.parametrize("sentence", ["The application closes on 28 February 2027.", "The applications close on 28 February 2027."])
+def test_the_application_closes_wording_is_a_deadline_phrase(sentence):
+    assert [c.deadline for c in _scan(INTRO, sentence).conflicts] == [date(2027, 2, 28)]
